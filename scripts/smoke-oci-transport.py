@@ -541,6 +541,66 @@ def registry_tls(workspace):
     return tls, workspace / "authority.pem", workspace / "unrelated.pem"
 
 
+def exercise_referrers_fallback(workspace, swift, env):
+    annotations = {"org.example.metadata": "preserve"}
+    cases = {
+        "subject": {"subject": True},
+        "wrong-type": {"mediaType": MANIFEST},
+        "duplicate-subject": {"subject": True},
+        "duplicate-wrong-type": {"mediaType": MANIFEST},
+        "valid-duplicate": {},
+        "omitted-type": {"mediaType": None},
+    }
+
+    class ReferrersRegistry(Registry):
+        def store_manifest(self, repository, reference, media_type, content):
+            descriptor = super().store_manifest(repository, reference, media_type, content)
+            case = cases.get(repository)
+            document = json.loads(content)
+            if case is not None and "subject" in document:
+                subject = document["subject"]
+                published = dict(descriptor, annotations=document["annotations"],
+                                 artifactType=document["artifactType"])
+                entry = published if "duplicate" in repository else root
+                existing = {"schemaVersion": 2, "mediaType": INDEX,
+                            "manifests": [entry], "annotations": annotations, **case}
+                if "subject" in case:
+                    existing["subject"] = subject
+                if existing["mediaType"] is None:
+                    del existing["mediaType"]
+                tag = subject["digest"].replace(":", "-")
+                original = json_bytes(existing)
+                super().store_manifest(repository, tag, INDEX, original)
+                snapshots[repository] = (tag, original, published)
+            return descriptor
+
+    snapshots = {}
+    with serving(ReferrersRegistry()) as registry:
+        root = seed_image(registry)
+        compose_file = workspace / "referrers.yaml"
+        compose_file.write_text(f"services: {{app: {{image: '{registry.host}/seed:image'}}}}\n")
+        for repository in cases:
+            arguments = ["-f", str(compose_file), "publish", "-y", "--insecure-registry",
+                         "--app", f"{registry.host}/{repository}:test"]
+            result = subprocess.run(
+                swift + arguments, cwd=workspace, env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=45,
+            )
+            succeeds = repository in ("valid-duplicate", "omitted-type")
+            assert (result.returncode == 0) == succeeds, (repository, result.stdout, result.stderr)
+            tag, original, published = snapshots[repository]
+            _, content = registry.manifests[repository, tag]
+            if repository == "omitted-type":
+                updated = json.loads(content)
+                assert updated["mediaType"] == INDEX
+                assert updated["manifests"] == [root, published]
+                assert updated["annotations"] == annotations
+            else:
+                assert content == original, repository
+                assert (repository, tag) not in registry.manifest_writes
+    print("swift: validated fallback referrers indexes and preserved existing descriptors")
+
+
 def exercise_https(workspace, swift):
     compose_file = workspace / "compose.yaml"
     compose_file.write_text("services: {app: {image: scratch}}\n")
@@ -612,6 +672,8 @@ def exercise_https(workspace, swift):
             assert all(not authorized for _, _, authorized in registry.auth_requests)
         assert not registry.manifests and not registry.blobs and not registry.uploads
     print("swift: sent no credentials when challenged over HTTP during publish or load")
+
+    exercise_referrers_fallback(workspace, swift, env)
 
 
 def main():

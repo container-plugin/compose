@@ -175,7 +175,11 @@ struct OCIRegistry: Sendable {
     try await push(application)
     let referrers = try await client.referrers(name: reference.repository, digest: subject.digest)
     let published = application.descriptor
-    guard !referrers.manifests.contains(where: { $0.digest == published.digest }) else { return }
+    if Self.isReferrersList(referrers),
+      referrers.manifests.contains(where: { $0.digest == published.digest })
+    {
+      return
+    }
 
     // OCI Distribution 1.1 uses a digest-derived tag on registries without a referrers API.
     let tag = subject.digest.replacingOccurrences(of: ":", with: "-")
@@ -191,12 +195,18 @@ struct OCIRegistry: Sendable {
         throw ComposeError("refusing to replace a non-index referrers tag \(tag)")
       }
       list = try JSONDecoder().decode(ContainerizationOCI.Index.self, from: await fetch(existing))
-      guard list.schemaVersion == 2, list.subject == nil, list.artifactType == nil else {
+      guard Self.isReferrersList(list) else {
         throw ComposeError("invalid OCI referrers list at \(tag)")
       }
       if list.manifests.contains(where: { $0.digest == published.digest }) { return }
     }
-    list.manifests.append(published)
-    try await push(OCIBlob(list, type: MediaTypes.index), tag: tag)
+    let updated = ContainerizationOCI.Index(
+      manifests: list.manifests + [published], annotations: list.annotations)
+    try await push(OCIBlob(updated, type: MediaTypes.index), tag: tag)
+  }
+
+  private static func isReferrersList(_ index: ContainerizationOCI.Index) -> Bool {
+    index.schemaVersion == 2 && (index.mediaType.isEmpty || index.mediaType == MediaTypes.index)
+      && index.subject == nil && index.artifactType == nil
   }
 }
