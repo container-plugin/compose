@@ -61,10 +61,16 @@ enum OCIImageSource {
   case registry(OCIRegistry)
   case store(StoredImageBlobs)
 
-  func fetch(_ descriptor: Descriptor) async throws -> Data {
+  func fetch(_ descriptor: Descriptor, reusing destination: OCIRegistry) async throws -> Data {
     switch self {
-    case .registry(let registry): return try await registry.fetch(descriptor)
-    case .store(let store): return try store.document(descriptor)
+    case .registry(let registry):
+      return try await registry.fetch(descriptor)
+    case .store(let store):
+      do {
+        return try store.document(descriptor)
+      } catch is StoredImageBlobs.Missing {
+        return try await destination.fetch(descriptor)
+      }
     }
   }
 
@@ -111,7 +117,7 @@ struct OCIImageTransfer {
     let data: Data
     switch descriptor.mediaType {
     case MediaTypes.index, MediaTypes.dockerManifestList:
-      data = try await source.fetch(descriptor)
+      data = try await source.fetch(descriptor, reusing: destination)
       let index = try JSONDecoder().decode(ContainerizationOCI.Index.self, from: data)
       guard index.schemaVersion == 2 else { throw ComposeError("invalid image index") }
       if depth == 0, case .store = source,
@@ -126,7 +132,7 @@ struct OCIImageTransfer {
       }
       children = index.manifests
     case MediaTypes.imageManifest, MediaTypes.dockerManifest:
-      data = try await source.fetch(descriptor)
+      data = try await source.fetch(descriptor, reusing: destination)
       let manifest = try JSONDecoder().decode(Manifest.self, from: data)
       guard manifest.schemaVersion == 2 else { throw ComposeError("invalid image manifest") }
       children = [manifest.config] + manifest.layers
