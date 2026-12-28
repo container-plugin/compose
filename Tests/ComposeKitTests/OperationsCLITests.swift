@@ -1424,10 +1424,11 @@ struct OperationsCLITests {
 
     let table = try fixture.invoke(flags + [#"table {{printf "%s" "\xff"}}\t{{.Service}}"#])
     try #require(table.status == 0, Comment(rawValue: table.error))
-    #expect(
-      table.outputBytes
-        == Data([0xff]) + Data("\tSERVICE\n".utf8)
-        + Data([0xff]) + Data("   template-bytes\n".utf8))
+    var expectedTable = Data([0xff])
+    expectedTable.append(contentsOf: "\tSERVICE\n".utf8)
+    expectedTable.append(0xff)
+    expectedTable.append(contentsOf: "   template-bytes\n".utf8)
+    #expect(table.outputBytes == expectedTable)
 
     let casing = try fixture.invoke(
       flags + [
