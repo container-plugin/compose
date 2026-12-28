@@ -1,4 +1,5 @@
 import ContainerPersistence
+import ContainerizationExtras
 import Darwin
 import Foundation
 
@@ -180,6 +181,7 @@ struct ProjectResourcePlan {
   struct Replacement {
     let kind: String
     let observed: ResourceRecord
+    let ipv4Subnet: CIDRv4?
     let create: () throws -> Void
   }
 
@@ -315,8 +317,11 @@ extension Engine {
             "network \(name) changed. Apple Container cannot reconnect existing containers. Run up --force-recreate to replace them"
           )
         }
+        let subnet = entry["ipam"]["config"].array.first?["subnet"].string ?? ""
+        let ipv4Subnet = kind == "network" && !subnet.isEmpty ? try CIDRv4(subnet) : nil
         plan.consumers.formUnion(consumers)
-        plan.replacements.append(.init(kind: kind, observed: record, create: create))
+        plan.replacements.append(
+          .init(kind: kind, observed: record, ipv4Subnet: ipv4Subnet, create: create))
       }
     }
     return plan
@@ -398,6 +403,30 @@ extension Engine {
     try session.checkForegroundStartup()
     let answer = String(decoding: bytes, as: UTF8.self)
     return ["y", "yes"].contains(answer.trimmingCharacters(in: .whitespaces).lowercased())
+  }
+
+  func validateNetworkReplacements(_ plan: ProjectResourcePlan) throws {
+    let replacements = plan.replacements.filter { $0.kind == "network" }
+    guard replacements.contains(where: { $0.ipv4Subnet != nil }) else { return }
+    var subnets: [String: CIDRv4] = [:]
+    for network in try resourceInventory("network") {
+      if let subnet = network.raw["status"]["ipv4Subnet"].string {
+        subnets[network.id] = try CIDRv4(subnet)
+      }
+    }
+    for replacement in replacements {
+      let name = replacement.observed.id
+      subnets.removeValue(forKey: name)
+      guard let subnet = replacement.ipv4Subnet else { continue }
+      let overlaps = subnets.filter { _, current in
+        subnet.contains(current.lower) || current.contains(subnet.lower)
+      }
+      if let overlap = overlaps.keys.min() {
+        throw ComposeError(
+          "network \(name): IPv4 subnet \(subnet) overlaps existing network \(overlap)")
+      }
+      subnets[name] = subnet
+    }
   }
 
   func replaceResources(_ plan: ProjectResourcePlan) throws {

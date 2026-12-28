@@ -528,6 +528,7 @@ extension Engine {
       }
     }
     try resources.createMissing()
+    try validateNetworkReplacements(resources)
     for service in plan.services {
       if let first = service.replicas.first {
         try ensureBindDirectories(first.launch.bindDirectories, service: service.name)
