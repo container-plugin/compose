@@ -9932,8 +9932,11 @@ private struct LifecycleFixture {
     let mounts = directory.appendingPathComponent("mounts-\(id)")
     let sources = try String(contentsOf: mounts, encoding: .utf8).split(whereSeparator: \.isNewline)
     return try sources.compactMap { source in
-      guard FileManager.default.fileExists(atPath: String(source)) else { return nil }
-      return try String(contentsOfFile: String(source), encoding: .utf8)
+      do {
+        return try String(contentsOfFile: String(source), encoding: .utf8)
+      } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+        return nil
+      }
     }
   }
 
