@@ -548,8 +548,12 @@ def exercise_referrers_fallback(workspace, swift, env):
         "wrong-type": {"mediaType": MANIFEST},
         "duplicate-subject": {"subject": True},
         "duplicate-wrong-type": {"mediaType": MANIFEST},
+        "empty-type": {"mediaType": ""},
+        "duplicate-empty-type": {"mediaType": ""},
+        "null-type": {"mediaType": None},
+        "duplicate-null-type": {"mediaType": None},
         "valid-duplicate": {},
-        "omitted-type": {"mediaType": None},
+        "omitted-type": {},
     }
 
     class ReferrersRegistry(Registry):
@@ -566,7 +570,7 @@ def exercise_referrers_fallback(workspace, swift, env):
                             "manifests": [entry], "annotations": annotations, **case}
                 if "subject" in case:
                     existing["subject"] = subject
-                if existing["mediaType"] is None:
+                if repository == "omitted-type":
                     del existing["mediaType"]
                 tag = subject["digest"].replace(":", "-")
                 original = json_bytes(existing)

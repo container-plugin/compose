@@ -175,11 +175,10 @@ struct OCIRegistry: Sendable {
     try await push(application)
     let referrers = try await client.referrers(name: reference.repository, digest: subject.digest)
     let published = application.descriptor
-    if Self.isReferrersList(referrers),
-      referrers.manifests.contains(where: { $0.digest == published.digest })
-    {
-      return
-    }
+    let alreadyListed =
+      Self.isReferrersList(referrers)
+      && referrers.manifests.contains(where: { $0.digest == published.digest })
+    if alreadyListed && referrers.mediaType == MediaTypes.index { return }
 
     // OCI Distribution 1.1 uses a digest-derived tag on registries without a referrers API.
     let tag = subject.digest.replacingOccurrences(of: ":", with: "-")
@@ -194,11 +193,13 @@ struct OCIRegistry: Sendable {
       guard existing.mediaType == MediaTypes.index else {
         throw ComposeError("refusing to replace a non-index referrers tag \(tag)")
       }
-      list = try JSONDecoder().decode(ContainerizationOCI.Index.self, from: await fetch(existing))
+      list = try JSONDecoder().decode(ReferrersIndex.self, from: await fetch(existing)).index
       guard Self.isReferrersList(list) else {
         throw ComposeError("invalid OCI referrers list at \(tag)")
       }
       if list.manifests.contains(where: { $0.digest == published.digest }) { return }
+    } else if alreadyListed {
+      return
     }
     let updated = ContainerizationOCI.Index(
       manifests: list.manifests + [published], annotations: list.annotations)
@@ -208,5 +209,21 @@ struct OCIRegistry: Sendable {
   private static func isReferrersList(_ index: ContainerizationOCI.Index) -> Bool {
     index.schemaVersion == 2 && (index.mediaType.isEmpty || index.mediaType == MediaTypes.index)
       && index.subject == nil && index.artifactType == nil
+  }
+}
+
+private struct ReferrersIndex: Decodable {
+  let index: ContainerizationOCI.Index
+
+  private enum CodingKeys: String, CodingKey { case mediaType }
+
+  init(from decoder: any Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    if fields.contains(.mediaType),
+      try fields.decode(String.self, forKey: .mediaType) != MediaTypes.index
+    {
+      throw ComposeError("invalid OCI referrers index media type")
+    }
+    index = try ContainerizationOCI.Index(from: decoder)
   }
 }
