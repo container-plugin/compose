@@ -20,7 +20,6 @@ work=$(mktemp -d)
 work=$(cd "$work" && pwd -P)
 compose_file="$work/compose.yaml"
 started=false
-conflict_created=false
 export COMPOSE_DISABLE_ENV_FILE=1
 unset COMPOSE_FILE COMPOSE_ENV_FILES COMPOSE_PROFILES COMPOSE_PROJECT_NAME COMPOSE_REMOVE_ORPHANS
 
@@ -134,7 +133,7 @@ cleanup() {
     status=$?
     if [ "$started" = true ]; then
         cleanup_failed=false
-        if [ "$conflict_created" = true ]; then
+        if ! network_absent "$conflicting_network"; then
             container network delete "$conflicting_network" || cleanup_failed=true
         fi
         compose down --remove-orphans -v --timeout 2 </dev/null || cleanup_failed=true
@@ -235,7 +234,6 @@ esac
 [ "$(network_guest peer "$network" 1400 peer)" = "$bound_peer" ] || fail "Network conflict changed peer"
 
 container network create "$conflicting_network"
-conflict_created=true
 conflicting_subnet=$(container network inspect "$conflicting_network" |
     jq -er '.[0].status.ipv4Subnet | strings | select(length > 0)')
 peer_ip=$(container inspect "$peer" |
@@ -248,7 +246,6 @@ if up --force-recreate app peer; then fail "Forced replacement accepted an occup
 [ "$(network_guest peer "$network" 1400 peer)" = "$bound_peer" ] || fail "Subnet conflict changed peer"
 guest ping -c 1 -W 3 "$peer_ip"
 container network delete "$conflicting_network"
-conflict_created=false
 
 up --force-recreate app peer
 actual_subnet=$(container network inspect "$network" | jq -er '.[0].status.ipv4Subnet')
