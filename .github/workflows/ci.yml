@@ -4,32 +4,130 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('compose-ci-pr-{0}', github.event.pull_request.number) || format('compose-ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    runs-on: macos-26
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.changes.outputs.scope }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Select verification scope
+        id: changes
+        shell: bash
+        run: |
+          scope=full
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git rev-parse --verify 'HEAD^2^{commit}' >/dev/null
+            diff=(git diff --no-renames --no-ext-diff --no-textconv --ignore-submodules=none)
+            prose=(
+              ':(top,exclude,literal)README.md'
+              ':(top,exclude,literal)CONTRIBUTING.md'
+              ':(top,exclude,glob)docs/**/*.md'
+            )
+            product_changes=$("${diff[@]}" --name-only HEAD^1 HEAD -- "${prose[@]}" ':(top,exclude,glob)Tests/ComposeKitTests/**')
+            if [[ -z "$product_changes" ]]; then
+              non_prose_changes=$("${diff[@]}" --name-only HEAD^1 HEAD -- "${prose[@]}")
+              if [[ -n "$non_prose_changes" ]]; then
+                scope=tests
+              else
+                "${diff[@]}" --check HEAD^1 HEAD --
+                scope=docs
+              fi
+            fi
+          fi
+          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+
+  verify:
+    needs: route
+    if: ${{ !cancelled() }}
+    runs-on: ${{ (needs.route.outputs.scope == 'tests' || needs.route.outputs.scope == 'full') && 'macos-26' || 'ubuntu-latest' }}
+    steps:
+      - name: Require a valid verification scope
+        env:
+          ROUTE_RESULT: ${{ needs.route.result }}
+          SCOPE: ${{ needs.route.outputs.scope }}
+        run: |
+          test "$ROUTE_RESULT" = success
+          case "$SCOPE" in
+            docs|tests|full) printf 'Verification scope is %s\n' "$SCOPE" ;;
+            *) exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: needs.route.outputs.scope != 'docs'
         with:
           persist-credentials: false
       - name: Set up tools
+        if: needs.route.outputs.scope != 'docs'
         run: |
           swift --version
           if ! command -v shellcheck; then brew install shellcheck; fi
       - name: Lint Swift and shell scripts
+        if: needs.route.outputs.scope != 'docs'
         run: make lint
       - name: Run Swift tests
+        if: needs.route.outputs.scope != 'docs'
         timeout-minutes: 120
         run: swift test --no-parallel
       - name: Check fixture and comparator cleanup
+        if: needs.route.outputs.scope != 'docs'
         timeout-minutes: 15
         run: make test-fixture-cleanup test-compare-lifetime
       - name: Build and validate the release package
+        if: needs.route.outputs.scope == 'full'
         run: make test-package
       - name: Verify OCI project registry transport
+        if: needs.route.outputs.scope == 'full'
         run: python3 -B scripts/smoke-oci-transport.py --https-only .build/package/compose/bin/compose
       - name: Verify OCI image push integrity
+        if: needs.route.outputs.scope == 'full'
         run: python3 -B scripts/smoke-image-push.py --compose .build/package/compose/bin/compose
+      - name: Check out Docker Compose fixtures
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: docker/compose
+          path: .build/reference/docker-compose
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out Compose Go fixtures
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: compose-spec/compose-go
+          path: .build/reference/compose-go
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out Compose Specification fixtures
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: compose-spec/compose-spec
+          path: .build/reference/compose-spec
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run the pinned Compose comparison
+        if: github.event_name == 'workflow_dispatch'
+        timeout-minutes: 90
+        env:
+          DOCKER_COMPOSE_CHECKOUT: .build/reference/docker-compose
+          COMPOSE_GO_CHECKOUT: .build/reference/compose-go
+          COMPOSE_SPEC_CHECKOUT: .build/reference/compose-spec
+        run: |
+          if ! command -v go; then brew install go; fi
+          brew install docker docker-buildx
+          DOCKER_PLUGIN_DIR="$(brew --prefix docker-buildx)/lib/docker/cli-plugins"
+          export DOCKER_PLUGIN_DIR
+          make compare-pinned
