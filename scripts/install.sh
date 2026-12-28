@@ -81,6 +81,8 @@ case "$action" in
             swift-crypto_Crypto swift-crypto_CryptoBoringWrapper swift-crypto_CryptoExtras \
             swift-nio-ssl_NIOSSL swift-nio_NIOPosix swift-nio__NIOFileSystem; do
             bundle=$products/$module.bundle
+            resources=$bundle/Contents/Resources
+            if [ ! -d "$resources" ]; then resources=$bundle; fi
             case "$module" in
                 ContainerCompose_ComposeKit) set -- compose-spec.json ;;
                 swift-json-schema_JSONSchema)
@@ -90,7 +92,7 @@ case "$action" in
                 *) set -- PrivacyInfo.xcprivacy ;;
             esac
             for name do
-                resource=$bundle/Contents/Resources/$name
+                resource=$resources/$name
                 if [ ! -f "$resource" ] || [ ! -s "$resource" ]; then
                     echo "Missing build resource $resource" >&2
                     exit 1

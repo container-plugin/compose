@@ -21,8 +21,24 @@ jobs:
           if ! command -v shellcheck; then brew install shellcheck; fi
       - name: Lint Swift and shell scripts
         run: make lint
-      - name: Run Swift tests and check fixture cleanup
-        run: make test
+      - name: Run provider fixture tests
+        timeout-minutes: 30
+        run: swift test --no-parallel --filter 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-provider-tests.jsonl"
+      - name: Run remaining Swift tests
+        timeout-minutes: 120
+        run: swift test --skip-build --no-parallel --skip 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-other-tests.jsonl"
+      - name: Report recent Swift test events
+        if: failure()
+        run: |
+          for events in "$RUNNER_TEMP/compose-provider-tests.jsonl" "$RUNNER_TEMP/compose-other-tests.jsonl"; do
+            if [ -s "$events" ]; then
+              printf 'Recent test events from %s\n' "${events##*/}"
+              jq -c 'select(.payload.kind == "testStarted" or .payload.kind == "testEnded" or .payload.kind == "runEnded") | {kind: .payload.kind, test: .payload.testID}' "$events" | tail -20
+            fi
+          done
+      - name: Check fixture and comparator cleanup
+        timeout-minutes: 15
+        run: make test-fixture-cleanup test-compare-lifetime
       - name: Build and validate the release package
         run: make test-package
       - name: Verify OCI project registry transport

@@ -2,6 +2,7 @@ import ContainerAPIClient
 import ContainerResource
 import ContainerRuntimeClient
 import ContainerXPC
+import Darwin
 import Dispatch
 import Foundation
 import Synchronization
@@ -42,9 +43,29 @@ extension DispatchGroup {
   }
 }
 
-struct NativeStart: Equatable, Sendable {
+struct NativeStart: Codable, Equatable, Sendable {
+  struct Server: Codable, Equatable, Sendable {
+    struct Birth: Codable, Equatable, Sendable {
+      let seconds: UInt64
+      let microseconds: UInt64
+    }
+
+    let pid: pid_t
+    let birth: Birth?
+
+    static func read(_ pid: pid_t) -> Self {
+      var info = proc_bsdinfo()
+      let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+      let birth =
+        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_pid == UInt32(pid)
+        ? Birth(seconds: info.pbi_start_tvsec, microseconds: info.pbi_start_tvusec)
+        : nil
+      return Self(pid: pid, birth: birth)
+    }
+  }
+
   let root: URL
-  let server: pid_t
+  let server: Server
   let created: Date
   let started: Date
 
@@ -85,8 +106,8 @@ struct NativeStart: Equatable, Sendable {
   ) async throws -> [String: Self]? {
     let api = XPCClient(service: NetworkClient.defaultServiceIdentifier)
     let health = try await api.request(XPCMessage(route: .ping), timeout: timeout)
-    let server = api.remotePid()
-    guard server > 0, health.string(key: .apiServerAppName) == "container-apiserver",
+    let pid = api.remotePid()
+    guard pid > 0, health.string(key: .apiServerAppName) == "container-apiserver",
       let appPath = health.string(key: .appRoot),
       let appRoot = URL(string: appPath)?.standardizedFileURL,
       let installPath = health.string(key: .installRoot), let install = URL(string: installPath)
@@ -96,11 +117,14 @@ struct NativeStart: Equatable, Sendable {
     } else {
       guard selectedServer(root: appRoot, install: install) else { return nil }
     }
+    let server = Server.read(pid)
     let request = XPCMessage(route: .containerList)
     let filters = ContainerListFilters(ids: Array(records.keys))
     request.set(key: .listFilters, value: try JSONEncoder().encode(filters))
     let response = try await api.request(request, timeout: timeout)
-    guard api.remotePid() == server, let data = response.data(key: .containers) else { return nil }
+    guard api.remotePid() == pid, Server.read(pid) == server,
+      let data = response.data(key: .containers)
+    else { return nil }
     let snapshots = try JSONDecoder().decode([ContainerSnapshot].self, from: data)
     let formatter = ISO8601DateFormatter()
     var starts: [String: Self] = [:]
@@ -218,6 +242,15 @@ final class NativeExit: Sendable {
         [id: record], root: start.root, timeout: 1, status: .stopped, check: check)
     else { return false }
     return current[id] == start
+  }
+
+  func saveExit(
+    _ code: Int32, for record: ContainerRecord, in project: Project, check: () throws -> Void
+  ) rethrows {
+    guard start.server.birth != nil else { return }
+    try project.recordNativeExit(NativeExitStatus(start: start, code: code), for: record) {
+      try matchesStopped(record, check: check)
+    }
   }
 
   private static func wait(_ record: ContainerRecord, start: NativeStart) async throws -> Int32? {

@@ -31,29 +31,35 @@ extension Engine {
     let includeStopped = operationFlag("all") || !states.isEmpty
     let requested = options.arguments
     let (observed, restarting) = try statusSnapshot(requested, includeOneOff: includeStopped)
-    let containers =
-      observed
-      .filter { container in
-        let retrying = restarting.contains(container.id)
-        guard includeStopped || container.running || retrying else { return false }
-        if !operationFlag("orphans", default: true), requested.isEmpty,
-          !project.files.isEmpty,
-          project.services[container.service ?? ""] == nil
-        {
-          return false
-        }
-        return states.isEmpty
-          || states.contains(
-            retrying
-              ? "restarting"
-              : container.operationState(
-                observedExitCode: project.exitCode(for: container)))
+    let quiet = operationFlag("quiet")
+    let servicesOnly = operationFlag("services")
+    let visible = observed.filter { container in
+      guard includeStopped || container.running || restarting.contains(container.id) else {
+        return false
       }
-      .sorted { $0.id < $1.id }
+      return operationFlag("orphans", default: true) || !requested.isEmpty
+        || project.files.isEmpty || project.services[container.service ?? ""] != nil
+    }
+    let saved =
+      if includeStopped && (!states.isEmpty || (!quiet && !servicesOnly)) {
+        try nativeExitCodes(for: containerIndex(visible.filter { !restarting.contains($0.id) }))
+      } else {
+        [String: Int32]()
+      }
+    func exitCode(_ container: ContainerRecord) -> Int? {
+      saved[container.id].map(Int.init) ?? project.exitCode(for: container)
+    }
+    let containers = visible.filter { container in
+      states.isEmpty
+        || states.contains(
+          restarting.contains(container.id)
+            ? "restarting"
+            : container.operationState(observedExitCode: exitCode(container)))
+    }.sorted { $0.id < $1.id }
 
-    if operationFlag("quiet") {
+    if quiet {
       for container in containers { print(container.id) }
-    } else if operationFlag("services") {
+    } else if servicesOnly {
       print(operationUnique(containers.compactMap(\.service)).joined(separator: "\n"))
     } else {
       let format = operationFormat(defaultFrom: \.psFormat)
@@ -73,7 +79,7 @@ extension Engine {
             exposedPorts += image?["ExposedPorts"].object.keys.sorted() ?? []
           }
           return container.operationSummary(
-            noTrunc: operationFlag("no-trunc"), observedExitCode: project.exitCode(for: container),
+            noTrunc: operationFlag("no-trunc"), observedExitCode: exitCode(container),
             health: project.health(for: container)?.state,
             restarting: restarting.contains(container.id),
             exposedPorts: exposedPorts)

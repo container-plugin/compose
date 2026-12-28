@@ -24,6 +24,35 @@ struct OperationsTests {
     #expect(exitedOutput["ExitCode"].isNull)
   }
 
+  @Test(arguments: [Int32(0), 37])
+  func savedNativeExitRequiresTheSamePreciseStart(_ code: Int32) throws {
+    let root = URL(fileURLWithPath: "/test/container")
+    let server = NativeStart.Server(pid: 42, birth: .init(seconds: 100, microseconds: 500))
+    let created = Date(timeIntervalSinceReferenceDate: 800_000_000.125)
+    let started = created.addingTimeInterval(3)
+    let first = NativeStart(root: root, server: server, created: created, started: started)
+    let data = try JSONEncoder().encode(NativeExitStatus(start: first, code: code))
+    let saved = try JSONDecoder().decode(NativeExitStatus.self, from: data)
+    #expect(saved.code(matching: first) == code)
+
+    let later = started.addingTimeInterval(0.25)
+    let formatter = ISO8601DateFormatter()
+    try #require(formatter.string(from: started) == formatter.string(from: later))
+    let restarted = NativeStart(root: root, server: server, created: created, started: later)
+    let replaced = NativeStart(
+      root: root, server: server, created: created.addingTimeInterval(0.25), started: started)
+    let reloaded = NativeStart(
+      root: root, server: .init(pid: server.pid, birth: .init(seconds: 101, microseconds: 500)),
+      created: created, started: started)
+    let otherRoot = NativeStart(
+      root: root.appendingPathComponent("other"), server: server, created: created, started: started
+    )
+    for different in [restarted, replaced, reloaded, otherRoot] {
+      #expect(saved.code(matching: different) == nil)
+    }
+    #expect(saved.code(matching: nil) == nil)
+  }
+
   @Test func psNoTruncPreservesTheFullCommandAndIdentifiers() throws {
     let record = try container(state: "running")
     let full = record.operationSummary(noTrunc: true)

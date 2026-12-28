@@ -62,7 +62,8 @@ struct PublishTests {
       ofItemAtPath: stack.directory.appendingPathComponent("container").path)
     let environment = ["PATH": "\(stack.directory.path):/usr/bin:/bin"]
     let args = ["--progress=json", "publish", "--insecure-registry", "--yes"]
-    let published = try stack.run(args + ["\(host)/project:release"], environment: environment)
+    let published = try stack.run(
+      args + ["\(host)/project:release"], environment: environment, registry: registry)
     try #require(published.code == 0, Comment(rawValue: published.log))
     let events = try published.log.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("{") }
       .map { try Value.parseJSON(String($0)) }
@@ -91,7 +92,8 @@ struct PublishTests {
 
     for (flag, tag) in [("--resolve-image-digests", "digests"), ("--app", "application")] {
       let start = registry.requests.withLock { $0.count }
-      let failed = try stack.run(args + [flag, "\(host)/project:\(tag)"], environment: environment)
+      let failed = try stack.run(
+        args + [flag, "\(host)/project:\(tag)"], environment: environment, registry: registry)
       #expect(failed.code != 0)
       let events = try failed.log.split(whereSeparator: \.isNewline).filter { $0.hasPrefix("{") }
         .map { try Value.parseJSON(String($0)) }
@@ -526,7 +528,8 @@ private struct Publication {
   }
 
   func run(
-    _ arguments: [String], input: String? = nil, environment: [String: String] = [:]
+    _ arguments: [String], input: String? = nil, environment: [String: String] = [:],
+    registry: PublicationRegistry? = nil
   ) throws -> (code: Int32, log: String) {
     let process = Process()
     process.executableURL = try composeExecutable()
@@ -534,19 +537,25 @@ private struct Publication {
     process.environment = ["PATH": "/usr/bin:/bin", "PUBLISH_TEST_SECRET": "host-only-value"]
       .merging(environment) { _, value in value }
     process.arguments = ["-p", "verify"] + arguments
-    let inputPipe = Pipe()
-    process.standardInput = input == nil ? FileHandle.nullDevice : inputPipe
-    let output = Pipe()
-    process.standardOutput = output
-    process.standardError = output
-    try process.run()
+    let stdin: FileHandle
     if let input {
-      try inputPipe.fileHandleForWriting.write(contentsOf: Data(input.utf8))
-      try inputPipe.fileHandleForWriting.close()
+      let path = directory.appendingPathComponent("publication.stdin")
+      try Data(input.utf8).write(to: path)
+      stdin = try FileHandle(forReadingFrom: path)
+      try FileManager.default.removeItem(at: path)
+    } else {
+      stdin = .nullDevice
     }
-    let result = output.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    return (process.terminationStatus, String(decoding: result, as: UTF8.self))
+    var output = Data()
+    let result = try SupervisedCommand.capture(
+      process, timeout: 30, discardOutput: true, input: stdin,
+      receive: { data, _ in output.append(data) })
+    let log = String(decoding: output, as: UTF8.self)
+    guard let result else {
+      let requests = registry?.requests.withLock { $0 } ?? []
+      throw ComposeError("compose \(arguments) timed out. Registry requests: \(requests)\n\(log)")
+    }
+    return (result.status, log)
   }
 }
 
