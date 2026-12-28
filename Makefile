@@ -4,7 +4,7 @@ PREFIX ?= $(shell if command -v container >/dev/null; then dirname "$$(dirname "
 PLUGIN_DIR ?= $(PREFIX)/libexec/container-plugins
 DESTDIR ?=
 
-.PHONY: all build test lint format check install uninstall package test-package test-compare-fds test-compare-lifetime
+.PHONY: all build test lint format check install uninstall package test-package test-fixture-cleanup test-compare-fds test-compare-lifetime
 .PHONY: compare compare-all compare-pinned compare-extra compare-yaml compare-cli compare-upstream compare-loader compare-examples compare-modes compare-loader-modes compare-hashes compare-listings
 .PHONY: smoke smoke-build smoke-buildx smoke-oci smoke-oci-transport smoke-image-push smoke-digests diagnose-apple
 
@@ -15,8 +15,10 @@ build:
 
 test:
 	$(SWIFT) test
+	@$(MAKE) test-fixture-cleanup test-compare-lifetime
+
+test-fixture-cleanup:
 	@scripts/test-fixture-cleanup.sh "$(SWIFT)"
-	@$(MAKE) test-compare-lifetime
 
 test-compare-lifetime:
 	$(SWIFT) build --product compose-compare
