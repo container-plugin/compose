@@ -1,5 +1,9 @@
 # Compose compatibility
 
+The [OCI Image v1.1.1](https://github.com/opencontainers/image-spec/tree/v1.1.1), [Distribution v1.1.1](https://github.com/opencontainers/distribution-spec/tree/v1.1.1), and [Runtime v1.3.0](https://github.com/opencontainers/runtime-spec/tree/v1.3.0) specifications govern image, registry, and guest runtime behavior.
+Compose Specification interoperability and Docker CLI compatibility apply where they preserve OCI semantics.
+The [OCI verification matrix](https://github.com/container-plugin/coordination/issues/1) links product checks and open limitations.
+
 The reference CLI is [Docker Compose v5.8.1-84-g051fa5e1c](https://github.com/docker/compose/tree/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c).
 The runtime adapter targets [Apple Container 1.8.0](https://github.com/apple/container/tree/762220b3d13518565d5388996175ecc41b05d2f7).
 The [configuration comparison](verification.md#compare-with-docker-compose) checks parsed YAML and JSON, service hashes, and exit status for specific inputs.
