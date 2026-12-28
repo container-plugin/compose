@@ -76,6 +76,11 @@ class Graph:
         )
         self.root = self.index([self.amd, self.arm, self.attestation])
         self.foreign_root = self.index([self.amd, foreign, self.attestation])
+        self.nested = self.index([self.arm])
+        self.nested_root = self.index([self.amd, self.nested, self.attestation])
+        self.indirect = self.index([self.arm], annotations={
+            "com.apple.containerization.index.indirect": "true",
+        })
         self.prior = self.image("arm64", "previous tag")
         self.arm_config, self.arm_layer = self.deps(self.arm)
         _, self.amd_layer = self.deps(self.amd)
@@ -87,10 +92,10 @@ class Graph:
         self.objects[descriptor["digest"]] = data
         return descriptor
 
-    def index(self, manifests):
+    def index(self, manifests, *, annotations=None):
         return self.add(INDEX, {
             "schemaVersion": 2, "mediaType": INDEX, "manifests": manifests,
-            "annotations": {"org.opencontainers.image.description": "original index bytes"},
+            "annotations": annotations or {"org.opencontainers.image.description": "original index bytes"},
         })
 
     def image(self, arch, title):
@@ -151,8 +156,8 @@ def cases(graph):
         Case("complete", graph.root),
         Case("quiet-json", graph.root, json_progress=True),
         Case("insecure-option-stays-tls", graph.root, insecure_option=True),
-        Case("missing-layer", graph.amd, missing=(graph.arm_layer,)),
-        Case("missing-config", graph.amd, missing=(graph.arm_config,)),
+        Case("missing-layer", graph.prior, missing=(graph.arm_layer,), success=False),
+        Case("missing-config", graph.prior, missing=(graph.arm_config,), success=False),
         Case("remote-leaves", graph.root, missing=(graph.arm_layer, graph.arm_config),
              remote=(graph.arm_layer, graph.arm_config)),
         Case("remote-head-only", graph.root, missing=(graph.arm_layer,),
@@ -165,13 +170,15 @@ def cases(graph):
              success=False),
         Case("rejected-index", graph.prior, reject=("tag", graph.root["digest"], 400),
              success=False),
-        Case("missing-manifest", graph.amd, missing=missing_arm),
-        Case("missing-manifest-remote-root", graph.amd, missing=missing_arm, initial_tag=graph.root),
+        Case("missing-manifest", graph.prior, missing=missing_arm, success=False),
+        Case("missing-manifest-remote-root", graph.root, missing=missing_arm, initial_tag=graph.root),
+        Case("incomplete-remote-index", graph.prior, missing=missing_arm, remote=(graph.root,),
+             success=False),
+        Case("missing-nested-index", graph.nested_root, local_root=graph.nested_root,
+             missing=(graph.nested,), remote=(graph.nested,)),
         Case("complete-equal", graph.root, initial_tag=graph.root),
-        Case("fallback-equal", graph.amd, missing=missing_arm, initial_tag=graph.amd, json_progress=True),
-        Case("multiple-native", graph.arm, missing=(graph.attestation_layer,), requested_platform="linux/amd64"),
-        Case("multiple-foreign", graph.prior, missing=(graph.attestation_layer,),
-             local_root=graph.foreign_root, success=False, requested_platform="linux/amd64"),
+        Case("missing-attestation", graph.prior, missing=(graph.attestation_layer,), success=False),
+        Case("single-platform", graph.arm, local_root=graph.indirect),
     )
 
 
@@ -456,7 +463,9 @@ def setup_case(workspace, graph, case, host, ca, targets=None):
 
         # Apple variants can describe an image even when its layers are missing.
         variants = []
-        for descriptor in graph.deps(root):
+        for descriptor in graph.closure(root):
+            if descriptor["mediaType"] != MANIFEST:
+                continue
             config, layer = graph.deps(descriptor)
             if not {descriptor["digest"], config["digest"]} & missing:
                 variants.append({
@@ -620,16 +629,6 @@ def exercise(binary, workspace, tls, ca, graph, case):
             if case.success or case.reject:
                 require(any(authorized for _, _, authorized in registry.auth_requests[start:]),
                         "Compose did not authenticate to the fixture registry")
-            root = case.local_root or graph.root
-            fallback = case.success and case.expected != root
-            warnings = [line for line in output.splitlines() if "incomplete image index" in line]
-            require(len(warnings) == int(fallback), f"unexpected fallback diagnostics: {warnings}")
-            if fallback:
-                platform = case.expected["platform"]
-                selected = f"{platform['os']}/{platform['architecture']}"
-                require(all(value in warnings[0] for value in
-                            (ref, root["digest"], case.expected["digest"], selected)),
-                        f"fallback warning does not identify the selected manifest: {warnings}")
             if case.json_progress:
                 try:
                     events = [json.loads(line) for line in output.splitlines()]
@@ -638,8 +637,6 @@ def exercise(binary, workspace, tls, ca, graph, case):
                 require(all(isinstance(row, dict) for row in events), "JSON progress rows must be objects")
                 tag_rows = [(row.get("status"), row.get("text")) for row in events if row.get("id") == ref]
                 expected_rows = [("Working", "Pushing"), ("Done", "Pushed")]
-                if fallback:
-                    expected_rows.insert(1, ("Warning", json.loads(warnings[0])["text"]))
                 require(tag_rows == expected_rows,
                         f"unexpected progress for {ref}: {tag_rows}")
             expected = case.expected["digest"]

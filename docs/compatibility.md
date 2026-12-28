@@ -1482,13 +1482,9 @@ It sends each tag to its own registry repository.
 container compose --parallel 2 push web worker
 ```
 
-The Swift OCI client transfers stored image content by digest, including nested indexes and their layers.
-The registry can reuse a layer it already has by digest.
-If an index is incomplete, Compose can fall back to a single complete local manifest.
-If several complete manifests remain, it prefers Apple-compatible ARM platforms.
-This can replace a multi-platform tag at the registry with a single platform, even when the registry already has the full index.
-After a successful fallback, Compose reports the tag, platform, original index digest, and published manifest digest.
-A push that cannot supply the required content fails before changing the tag.
+Compose transfers the full image index by digest, including nested indexes, manifests, and their blobs.
+Compose can fetch a missing manifest by digest from the destination repository and reuse blobs already in that repository.
+If a required manifest or blob is missing from both the local store and the destination repository, the push fails before changing the tag.
 `push --ignore-missing` skips a tag only when the Apple image store confirms that the tag is absent.
 An unreadable local image or an inconsistent store listing still fails the push.
 With `--parallel 1`, Compose pushes the primary tag before it reports a missing additional tag.
