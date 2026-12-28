@@ -11,7 +11,7 @@ struct ImagePush: Sendable {
 
   func publish(cli: AppleCLI, quiet: Bool, insecureDomain: String? = nil) async throws {
     try Task.checkCancellation()
-    let store = try StoredImageBlobs(cli: cli)
+    let store = try StoredImageBlobs(cli: cli) { try Task.checkCancellation() }
     let root = try JSONDecoder().decode(
       Descriptor.self, from: JSONEncoder().encode(descriptor))
     let registry = try OCIRegistry(destination, insecure: destination.domain == insecureDomain)
@@ -32,8 +32,8 @@ struct StoredImageBlobs: Sendable {
 
   private let directory: FileHandle
 
-  init(cli: AppleCLI) throws {
-    let path = try StoredImageConfig(cli: cli).blobs.path
+  init(cli: AppleCLI, check: (() throws -> Void)? = nil) throws {
+    let path = try StoredImageConfig(cli: cli, check: check).blobs.path
     guard let canonical = realpath(path, nil) else {
       throw ComposeError("cannot locate Apple's image content store")
     }

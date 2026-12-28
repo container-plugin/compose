@@ -29,6 +29,14 @@ expect_failure() {
     fi
 }
 
+bundle_resources() {
+    if [ -d "$1/Contents/Resources" ]; then
+        printf '%s\n' "$1/Contents/Resources"
+    else
+        printf '%s\n' "$1"
+    fi
+}
+
 validate_plugin() (
     candidate=$1
     test -x "$candidate/bin/compose"
@@ -42,7 +50,7 @@ validate_plugin() (
     for module in SwiftProtobuf_SwiftProtobuf swift-crypto_CCryptoBoringSSL \
         swift-crypto_CCryptoBoringSSLShims swift-crypto_Crypto swift-crypto_CryptoBoringWrapper \
         swift-crypto_CryptoExtras swift-nio-ssl_NIOSSL swift-nio_NIOPosix swift-nio__NIOFileSystem; do
-        test -s "$candidate/bin/$module.bundle/Contents/Resources/PrivacyInfo.xcprivacy"
+        test -s "$(bundle_resources "$candidate/bin/$module.bundle")/PrivacyInfo.xcprivacy"
     done
     linked_libraries=$(xcrun otool -L "$candidate/bin/compose")
     swift_libraries=$(printf '%s\n' "$linked_libraries" | awk '$1 ~ /^@rpath\/libswift.*\.dylib$/ {print $1}')
@@ -94,7 +102,8 @@ validate_plugin "$plugin"
 
 touch "$plugins/unrelated-plugin" "$plugin/old-file"
 protobuf_bundle=$incomplete/SwiftProtobuf_SwiftProtobuf.bundle
-protobuf_manifest=$protobuf_bundle/Contents/Resources/PrivacyInfo.xcprivacy
+protobuf_resources=$(bundle_resources "$protobuf_bundle")
+protobuf_manifest=$protobuf_resources/PrivacyInfo.xcprivacy
 
 mv "$protobuf_bundle" "$test_root/removed-bundle"
 expect_failure "$installer" install "$incomplete" "$plugins"
@@ -108,14 +117,14 @@ grep -qF 'Missing build resource' "$test_root/refusal.log"
 test -f "$plugin/old-file"
 mv "$test_root/removed-manifest" "$protobuf_manifest"
 
-meta_schema=$incomplete/swift-json-schema_JSONSchema.bundle/Contents/Resources/validation.json
+meta_schema=$(bundle_resources "$incomplete/swift-json-schema_JSONSchema.bundle")/validation.json
 mv "$meta_schema" "$test_root/removed-meta-schema"
 expect_failure "$installer" install "$incomplete" "$plugins"
 grep -qF "Missing build resource $meta_schema" "$test_root/refusal.log"
 test -f "$plugin/old-file"
 mv "$test_root/removed-meta-schema" "$meta_schema"
 
-ln -s "$work/foreign-owner" "$protobuf_bundle/Contents/Resources/symlink"
+ln -s "$work/foreign-owner" "$protobuf_resources/symlink"
 expect_failure "$installer" install "$incomplete" "$plugins"
 grep -qF 'Refusing to package a symbolic link' "$test_root/refusal.log"
 test -f "$plugin/old-file"
