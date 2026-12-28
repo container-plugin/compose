@@ -21,7 +21,11 @@ jobs:
           if ! command -v shellcheck; then brew install shellcheck; fi
       - name: Lint Swift and shell scripts
         run: make lint
-      - name: Run Swift tests and check fixture cleanup
-        run: make test
+      - name: Run Swift tests
+        timeout-minutes: 60
+        run: swift test --no-parallel
+      - name: Check fixture and comparator cleanup
+        timeout-minutes: 15
+        run: make test-fixture-cleanup test-compare-lifetime
       - name: Build and validate the release package
         run: make test-package
