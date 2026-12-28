@@ -1,0 +1,8 @@
+services:
+  service_only:
+    image: alpine:3.22
+jobs:
+  backup:
+    extends: service_only
+    triggers:
+      manual: true

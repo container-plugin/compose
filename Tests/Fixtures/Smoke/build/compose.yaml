@@ -1,0 +1,10 @@
+services:
+  sample:
+    build:
+      context: .
+    network_mode: none
+    command: [tail, -f, /dev/null]
+    develop:
+      watch:
+        - path: message
+          action: rebuild

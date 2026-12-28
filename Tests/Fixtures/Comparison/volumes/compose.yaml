@@ -1,0 +1,26 @@
+include: [component/compose.yaml]
+services:
+  app:
+    image: alpine:3.22
+    volumes:
+      - type: volume
+        source: local
+        target: /input
+        read_only: true
+        volume:
+          subpath: files
+          labels: {scope: mount}
+      - type: volume
+        target: /cache
+        volume:
+          labels: [role=cache, expression=a=b, empty]
+          nocopy: true
+      - readonly:/readonly
+volumes:
+  local:
+    driver: local
+    driver_opts: {type: none, o: bind, device: ./data}
+    labels: {scope: volume}
+  readonly:
+    driver: local
+    driver_opts: {type: none, o: "bind,ro", device: ./data}

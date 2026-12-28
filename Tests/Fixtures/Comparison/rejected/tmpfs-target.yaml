@@ -1,0 +1,4 @@
+services:
+  app:
+    image: alpine
+    tmpfs: ["/cache:size=1m", "/cache:mode=1777"]

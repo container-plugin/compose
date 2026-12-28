@@ -1,0 +1,34 @@
+name: compose-hello
+services:
+  web:
+    image: busybox:1.37.0
+    command:
+      - sh
+      - -ec
+      - |
+        printf '%s\n' "$$GREETING" > /www/index.html
+        echo "Serving on port 8080"
+        exec busybox httpd -f -p 8080 -h /www
+    environment:
+      GREETING: ${GREETING:-Hello from Apple Container Compose}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:8080"
+    volumes:
+      - site:/www
+    networks:
+      default:
+        aliases: [origin]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 1s
+      timeout: 3s
+      retries: 10
+  client:
+    image: alpine:3.22
+    profiles: [tools]
+    depends_on:
+      web:
+        condition: service_healthy
+    command: ["wget", "-qO-", "http://origin:8080/"]
+volumes:
+  site:

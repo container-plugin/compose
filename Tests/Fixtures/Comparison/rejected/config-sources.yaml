@@ -1,0 +1,4 @@
+services:
+  app: {image: alpine, configs: [message]}
+configs:
+  message: {content: hello, file: ./message}

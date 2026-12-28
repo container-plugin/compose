@@ -1,0 +1,5 @@
+jobs:
+  backup:
+    image: alpine
+    triggers: {manual: true}
+    depends_on: [missing_job]

@@ -1,0 +1,6 @@
+services:
+  base:
+    image: alpine:3.21
+    environment:
+      LOG_LEVEL: info
+      APP_MODE: base

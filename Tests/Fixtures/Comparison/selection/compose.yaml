@@ -1,0 +1,18 @@
+services:
+  first:
+    image: alpine:3.22
+    container_name: shared
+  second:
+    image: alpine:3.23
+    container_name: shared
+  both:
+    image: busybox:1.37
+    depends_on: [first, second]
+  loop-a:
+    image: alpine:3.22
+    profiles: [loop]
+    depends_on: [loop-b]
+  loop-b:
+    image: alpine:3.23
+    profiles: [loop]
+    depends_on: [loop-a]

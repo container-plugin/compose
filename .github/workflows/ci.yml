@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up tools
+        run: |
+          swift --version
+          if ! command -v shellcheck; then brew install shellcheck; fi
+      - name: Lint Swift and shell scripts
+        run: make lint
+      - name: Run provider fixture tests
+        timeout-minutes: 30
+        run: swift test --no-parallel --filter 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-provider-tests.jsonl"
+      - name: Run remaining Swift tests
+        timeout-minutes: 120
+        run: swift test --skip-build --no-parallel --skip 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-other-tests.jsonl"
+      - name: Report recent Swift test events
+        if: failure()
+        run: |
+          for events in "$RUNNER_TEMP/compose-provider-tests.jsonl" "$RUNNER_TEMP/compose-other-tests.jsonl"; do
+            if [ -s "$events" ]; then
+              printf 'Recent test events from %s\n' "${events##*/}"
+              jq -c 'select(.payload.kind == "testStarted" or .payload.kind == "testEnded" or .payload.kind == "runEnded") | {kind: .payload.kind, test: .payload.testID}' "$events" | tail -20
+            fi
+          done
+      - name: Check fixture and comparator cleanup
+        timeout-minutes: 15
+        run: make test-fixture-cleanup test-compare-lifetime
+      - name: Build and validate the release package
+        run: make test-package

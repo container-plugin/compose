@@ -1,0 +1,7 @@
+services:
+  app:
+    extends:
+      file: role.yaml
+      service: base
+    environment:
+      APP_MODE: web

@@ -1,0 +1,20 @@
+services:
+  web:
+    image: "alpine:${COMPARE_TAG:?load fixture dotenv}"
+    environment:
+      FROM_DOTENV: "${COMPARE_SETTING:-missing}"
+      HOST_ONLY: "${COMPARE_HOST_ONLY:-isolated}"
+    ports:
+      - "127.0.0.1:18080:8080/tcp"
+    volumes:
+      - ./data:/work:ro
+      - state:/state
+    depends_on:
+      - database
+  database:
+    image: postgres:16
+  metrics:
+    image: prom/prometheus:v3.0.0
+    profiles: [observability]
+volumes:
+  state:

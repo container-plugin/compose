@@ -1,0 +1,6 @@
+services:
+  web:
+    environment:
+      FROM_OVERRIDE: configured
+    volumes:
+      - ./override-data:/work

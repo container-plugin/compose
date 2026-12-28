@@ -1,0 +1,7 @@
+services:
+  app:
+    image: alpine
+    develop:
+      watch:
+        - action: sync
+          path: .

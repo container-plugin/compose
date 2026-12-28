@@ -1,0 +1,7 @@
+services:
+  app:
+    image: alpine
+    cpus: 1
+    deploy:
+      resources:
+        limits: {cpus: "0.5"}

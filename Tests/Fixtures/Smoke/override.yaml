@@ -1,0 +1,18 @@
+services:
+  client:
+    profiles: !reset []
+    command: ["tail", "-f", "/dev/null"]
+    extra_hosts:
+      documentation.test: 192.0.2.20
+  isolated:
+    image: alpine:3.22
+    networks: [private]
+    command: ["tail", "-f", "/dev/null"]
+    profiles: [isolation]
+  writer:
+    image: alpine:3.22
+    volumes: ["site:/data"]
+    profiles: [conflict]
+    command: ["tail", "-f", "/dev/null"]
+networks:
+  private: {}
