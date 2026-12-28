@@ -25,3 +25,7 @@ jobs:
         run: make test
       - name: Build and validate the release package
         run: make test-package
+      - name: Verify OCI project registry transport
+        run: python3 -B scripts/smoke-oci-transport.py --https-only .build/package/compose/bin/compose
+      - name: Verify OCI image push integrity
+        run: python3 -B scripts/smoke-image-push.py --compose .build/package/compose/bin/compose
