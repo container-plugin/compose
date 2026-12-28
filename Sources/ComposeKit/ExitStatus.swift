@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 final class AttachedStart: Sendable {
@@ -32,6 +33,16 @@ struct ExitStatus: Codable {
   let code: Int32
 }
 
+struct NativeExitStatus: Codable {
+  let start: NativeStart
+  let code: Int32
+
+  func code(matching current: NativeStart?) -> Int32? {
+    guard start.server.birth != nil, start == current, (0...255).contains(code) else { return nil }
+    return code
+  }
+}
+
 extension ContainerRecord {
   var startIdentity: String? {
     guard let project, let service, let configHash, let imageDigest,
@@ -47,6 +58,44 @@ extension ContainerRecord {
 extension Project {
   private func exitFile(_ id: String) -> URL {
     runtimeFiles(id).appendingPathComponent("exit-status.json")
+  }
+
+  private func nativeExitFile(_ id: String) -> URL {
+    runtimeFiles(id).appendingPathComponent("native-exit-status.json")
+  }
+
+  func nativeExitStatus(for record: ContainerRecord) -> NativeExitStatus? {
+    guard record.project == name, record.state == "stopped", record.operationExitCode == nil,
+      record.startIdentity != nil,
+      let data = try? Data(contentsOf: nativeExitFile(record.id))
+    else { return nil }
+    return try? JSONDecoder().decode(NativeExitStatus.self, from: data)
+  }
+
+  func recordNativeExit(
+    _ exit: NativeExitStatus, for record: ContainerRecord, verifying: () throws -> Bool
+  ) rethrows {
+    guard record.project == name, record.state == "stopped" else { return }
+    let location = nativeExitFile(record.id)
+    let directory = location.deletingLastPathComponent()
+    do {
+      try FileManager.default.createDirectory(
+        at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+    } catch {
+      warn("could not save exit status for \(record.id): \(error.localizedDescription)")
+      return
+    }
+    let fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard fd >= 0 else { return }
+    defer { close(fd) }
+    // Verify under the writer lock so a waiter for an older start cannot overwrite a newer exit.
+    guard flock(fd, LOCK_EX) == 0, try verifying() else { return }
+    do {
+      let contents = try JSONEncoder().encode(exit)
+      try RuntimeFile(location: location, contents: contents, mode: 0o600).install()
+    } catch {
+      warn("could not save exit status for \(record.id): \(error.localizedDescription)")
+    }
   }
 
   func clearExitStatus(_ id: String) throws {
@@ -97,6 +146,19 @@ extension Project {
 }
 
 extension Engine {
+  func nativeExitCodes(for records: [String: ContainerRecord]) throws -> [String: Int32] {
+    guard !cli.dryRun else { return [:] }
+    let saved = records.compactMapValues { project.nativeExitStatus(for: $0) }
+    guard !saved.isEmpty,
+      let starts = try NativeStart.read(
+        records.filter { saved[$0.key] != nil }, root: nil, timeout: 1, status: .stopped,
+        check: cli.checkInterruption)
+    else { return [:] }
+    var codes: [String: Int32] = [:]
+    for (id, exit) in saved { codes[id] = exit.code(matching: starts[id]) }
+    return codes
+  }
+
   func statusSnapshot(_ services: [String], includeOneOff: Bool) throws -> (
     records: [ContainerRecord], restarting: Set<String>
   ) {

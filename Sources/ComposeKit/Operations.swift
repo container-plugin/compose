@@ -382,6 +382,11 @@ extension Engine {
     while !pending.isEmpty {
       try cli.checkInterruption()
       let byID = try containerIndex(snapshot.records)
+      let saved = try nativeExitCodes(
+        for: byID.filter { id, record in
+          guard let target = pending[id], target.operationFinished else { return false }
+          return matchesTarget(record, target) && !isActive(record)
+        })
       for (id, target) in pending.sorted(by: { $0.key < $1.key }) {
         let observedExit: Int32?
         if let observer = independent[id] {
@@ -392,6 +397,9 @@ extension Engine {
             continue
           }
           if let code = try observer.exitCode(check: cli.checkInterruption) {
+            if let record = byID[id] {
+              try observer.saveExit(code, for: record, in: project, check: cli.checkInterruption)
+            }
             observedExit = code
           } else if let record = byID[id], record.operationFinished,
             record.isSameContainer(as: target), record.startIdentity == target.startIdentity,
@@ -405,7 +413,7 @@ extension Engine {
           independent[id] = nil
         } else if let record = byID[id], matchesTarget(record, target) {
           if isActive(record) { continue }
-          observedExit = project.exitCode(for: record).flatMap(Int32.init(exactly:))
+          observedExit = saved[id] ?? project.exitCode(for: record).flatMap(Int32.init(exactly:))
         } else {
           if byID[id] == nil, let token = supervisors[id], project.isSupervised(id),
             project.supervisorToken(id) == token
