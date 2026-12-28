@@ -78,5 +78,6 @@ After a Mac restart, run `up` again to resume [supervision](docs/compatibility.m
 - [Troubleshooting](docs/troubleshooting.md) covers discovery, networking, storage, and failed initialization.
 - [Verification](docs/verification.md) explains the Swift tests, Docker comparisons, packaging checks, and native smoke tests.
 - [Contributing](CONTRIBUTING.md) describes the source layout and how to test a change.
-- [Issue #4](https://github.com/container-plugin/compose/issues/4) tracks remaining compatibility work.
+- The [OCI conformance and Compose interoperability milestone](https://github.com/container-plugin/compose/milestone/2) tracks remaining compatibility work.
+- The [Homebrew distribution milestone](https://github.com/container-plugin/compose/milestone/3) tracks packaging and installed consumer verification.
 - [Third-party notices](NOTICE) identify the dependencies and the bundled Compose schema.
