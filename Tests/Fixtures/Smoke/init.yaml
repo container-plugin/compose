@@ -1,0 +1,52 @@
+services:
+  app:
+    image: alpine:3.22
+    volumes: [data:/www:ro, /scratch]
+    configs: [settings]
+    secrets: [token]
+    environment: {VALUE: good}
+    env_file: [{path: init.env, format: raw}]
+    command: [tail, -f, /dev/null]
+    pre_start:
+      - command:
+          - sh
+          - -ec
+          - |
+            test ! -e /sys/class/net/eth0
+            test "$$INHERITED" = good
+            test "$$(cat /settings)" = setup
+            test "$$(cat /run/secrets/token)" = service
+            echo "$$VALUE" >> /www/messages
+        network_mode: none
+        env_file: [init.env, {path: ./init.env, format: raw}]
+        configs: [{source: setup-settings, target: /settings}]
+        secrets: [{source: setup-token, target: token}]
+        volumes: [data:/www:rw]
+      - image: busybox:1.37.0
+        networks: [setup]
+        command:
+          - sh
+          - -ec
+          - |
+            test -e /sys/class/net/eth0
+            test -e /sys/class/net/eth1
+            test "$$(cat /settings)" = service
+            test "$$(cat /run/secrets/token)" = setup
+            if [ ! -f /scratch/tried ]; then
+              touch /scratch/tried
+              echo "setup needs a retry" >&2
+              echo "unrelated setup output"
+              exit 28
+            fi
+            cat /www/messages > /scratch/seen
+        per_replica: true
+volumes:
+  data: {}
+networks:
+  setup: {}
+configs:
+  settings: {file: ./init-service.txt}
+  setup-settings: {file: ./init-setup.txt}
+secrets:
+  token: {file: ./init-setup.txt}
+  setup-token: {file: ./init-service.txt}

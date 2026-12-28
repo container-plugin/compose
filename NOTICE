@@ -1,0 +1,30 @@
+The Compose Specification
+Copyright 2020 The Compose Specification Authors
+
+The vendored Compose schema uses the Apache License, Version 2.0 (Licenses/compose-spec.txt).
+
+Docker Compose V2
+Copyright 2020 Docker Compose authors
+
+This product includes software developed at Docker, Inc. (https://www.docker.com).
+
+ConfigHash.swift implements the Docker Compose service hash format in Swift.
+Its field order follows Docker Compose and Compose Go, both under the Apache License, Version 2.0 (Licenses/compose-spec.txt).
+
+The package also contains these components.
+
+- Yams, MIT (Licenses/yams.txt)
+- LibYAML, bundled with Yams, MIT (Licenses/libyaml.txt)
+- Swift JSON Schema and OrderedJSON, MIT (Licenses/swift-json-schema.txt)
+- JSON Schema Draft 2020-12 meta-schemas, BSD 3-Clause (Licenses/json-schema.txt)
+- Swift Algorithms, Argument Parser, Async Algorithms, Atomics, Collections, Numerics, Protobuf, System, and the Swift compatibility libraries, Apache 2.0 with Runtime Library Exception (Licenses/swift-license.txt)
+- Protocol Buffers definitions compiled into the SwiftProtobuf runtime, BSD 3-Clause (Licenses/protobuf.txt)
+- Apple Container client libraries, copyright 2026 Apple Inc. and the container project authors, Apache 2.0 (Licenses/compose-spec.txt and Licenses/apple-container-notices.md)
+- Apple Containerization, copyright 2025-2026 Apple Inc. and the Containerization project authors, Apache 2.0 (Licenses/compose-spec.txt)
+- AsyncHTTPClient, gRPC Swift, gRPC Swift NIO Transport, gRPC Swift Protobuf, Swift ASN.1, Certificates, Configuration, Crypto, Distributed Tracing, Log, Metrics, NIO, NIO Extras, NIO HTTP/2, NIO SSL, NIO Transport Services, Service Context, and Service Lifecycle, Apache 2.0 (Licenses/compose-spec.txt and Licenses/swift-notices.txt)
+- Swift Configuration TOML and Swift TOML, MIT (Licenses/swift-toml.txt)
+- toml++, including Bjoern Hoehrmann's UTF-8 decoder, bundled by Swift TOML (Licenses/tomlplusplus.txt)
+- BoringSSL, revision f4fa657fc07c4a3741fc0bfd03905d7c84d147af bundled by Swift NIO SSL and revision 0226f30467f540a3f62ef48d453f93927da199b6 bundled by Swift Crypto, Apache 2.0 (Licenses/boringssl.txt)
+- llhttp and uSHET's cpp_magic.h, bundled by Swift NIO, MIT (Licenses/llhttp.txt and Licenses/ushet.txt)
+- zlib, bundled by Swift NIO Extras with prefixed symbols (Licenses/zlib.txt)
+- Zstandard, linked by Apple Containerization Archive, including xxHash, copyright Yann Collet and Meta Platforms, Inc., BSD 3-Clause (Licenses/zstd.txt)

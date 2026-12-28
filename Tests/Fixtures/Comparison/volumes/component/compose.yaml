@@ -1,0 +1,8 @@
+services:
+  component:
+    image: alpine:3.22
+    volumes: [nested:/data]
+volumes:
+  nested:
+    driver: local
+    driver_opts: {device: ./data, o: bind, type: none}

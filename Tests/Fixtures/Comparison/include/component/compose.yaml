@@ -1,0 +1,5 @@
+services:
+  helper:
+    image: busybox:1.37
+    volumes:
+      - ./input:/input:ro

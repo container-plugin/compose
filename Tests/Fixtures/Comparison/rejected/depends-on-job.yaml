@@ -1,0 +1,4 @@
+services:
+  web: {image: alpine, depends_on: [backup]}
+jobs:
+  backup: {image: alpine, triggers: {manual: true}}

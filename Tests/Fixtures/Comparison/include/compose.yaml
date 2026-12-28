@@ -1,0 +1,6 @@
+include:
+  - ./component/compose.yaml
+services:
+  app:
+    image: alpine:3.21
+    depends_on: [helper]

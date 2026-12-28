@@ -1,0 +1,18 @@
+services:
+  web:
+    image: alpine
+    configs: [empty]
+    tmpfs: ["/cache:size=1m", "/cache:size=2m"]
+    dns_opt: ["ndots=1", "ndots=2"]
+    cpus: 1
+    mem_limit: 1g
+    deploy:
+      resources:
+        limits: {cpus: "1.0", memory: 1024m}
+    depends_on:
+      metrics: {condition: service_started, required: false}
+  metrics:
+    image: alpine
+    profiles: [monitoring]
+configs:
+  empty: {content: ""}

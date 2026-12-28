@@ -1,0 +1,7 @@
+services:
+  app:
+    image: alpine
+    mem_reservation: 1g
+    deploy:
+      resources:
+        reservations: {memory: 512m}

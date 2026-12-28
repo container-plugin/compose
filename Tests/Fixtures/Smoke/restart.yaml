@@ -1,0 +1,41 @@
+services:
+  fail:
+    image: alpine:3.22
+    network_mode: none
+    restart: on-failure:2
+    command: [sh, -ec, 'echo attempt >> /tmp/count; wc -l < /tmp/count; exit 27']
+  recover:
+    image: alpine:3.22
+    restart: unless-stopped
+    environment:
+      REVISION: ${RECOVER_REVISION:-1}
+    networks:
+      default:
+        aliases: [origin]
+    command:
+      - sh
+      - -ec
+      - |
+        echo attempt >> /tmp/count
+        if [ ! -e /tmp/ready ]; then touch /tmp/ready; exit 0; fi
+        exec tail -f /dev/null
+    healthcheck:
+      test: [CMD, test, -f, /tmp/ready]
+      interval: 500ms
+      retries: 10
+  client:
+    image: alpine:3.22
+    command: [tail, -f, /dev/null]
+    depends_on:
+      recover: {condition: service_healthy, restart: true}
+    pre_stop:
+      - command: [sh, -ec, 'echo stopped >> /tmp/stops']
+  delayed:
+    image: alpine:3.22
+    network_mode: none
+    command: [sh, -c, 'exit 22']
+    deploy:
+      restart_policy:
+        condition: on-failure
+        delay: 1m
+        max_attempts: 1

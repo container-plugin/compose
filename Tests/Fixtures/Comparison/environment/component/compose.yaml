@@ -1,0 +1,16 @@
+services:
+  app:
+    image: alpine:3.22
+    environment: [LOCAL, EMPTY, COMPOSE_PROJECT_NAME, "MODE=${LOCAL:-default}"]
+    env_file:
+      - path: app.env
+        format: raw
+      - path: optional.env
+        required: "${READ_OPTIONAL:-false}"
+        format: ""
+    label_file: app.labels
+    pre_start:
+      - image: busybox:1.37
+        env_file: [app.env, {path: app.env, format: raw}]
+        label_file: ./app.labels
+        environment: [COMPOSE_PROJECT_NAME]

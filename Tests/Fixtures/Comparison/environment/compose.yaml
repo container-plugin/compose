@@ -1,0 +1,14 @@
+include:
+  - path: component/compose.yaml
+    env_file: defaults.env
+services:
+  client:
+    image: alpine:3.22
+    environment: {COMPOSE_PROJECT_NAME: null, LOCAL: null}
+    depends_on: [app]
+jobs:
+  task:
+    image: alpine:3.22
+    env_file: at-run-time.env
+    label_file: at-run-time.labels
+    triggers: {manual: true}

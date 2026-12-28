@@ -1,0 +1,6 @@
+jobs:
+  backup:
+    image: busybox:1.37.0
+    command: [echo, backup]
+    triggers:
+      manual: true

@@ -1,0 +1,76 @@
+services:
+  peer:
+    image: alpine:3.22
+    command: [tail, -f, /dev/null]
+jobs:
+  success:
+    image: busybox:1.37.0
+    ports: ["127.0.0.1::8080"]
+    depends_on: [peer]
+    env_file: job.env
+    secrets: [message]
+    healthcheck:
+      test: [CMD, busybox, test, -f, /tmp/healthy]
+      interval: 1s
+      timeout: 2s
+      retries: 1
+    volumes: [./output:/output]
+    command:
+      - busybox
+      - timeout
+      - "40"
+      - sh
+      - -ec
+      - |
+        test ! -f /output/success || exit 0
+        ping -c 1 -W 3 peer
+        test "$$EXPECTED" = "$$(cat /run/secrets/message)"
+        mkdir /tmp/www
+        printf '%s\n' "$$EXPECTED" > /tmp/www/index.html
+        mkfifo /tmp/release
+        busybox httpd -f -p 8080 -h /tmp/www &
+        server=$$!
+        trap 'kill "$$server" 2>/dev/null || :; wait "$$server" || :' EXIT
+        : > /output/listening
+        IFS= read -r release </tmp/release
+        test "$$release" = "$$EXPECTED"
+        echo success > /output/success
+    triggers:
+      manual: false
+      schedule: ["* * * * *"]
+  failure: &failed-job
+    image: alpine:3.22
+    network_mode: none
+    volumes: [./output:/output]
+    logging: {driver: local}
+    environment: {LOG_JOB: failure}
+    command:
+      - busybox
+      - timeout
+      - "55"
+      - sh
+      - -ec
+      - |
+        mkfifo /tmp/log-release
+        printf 'job-log %s running stdout\n' "$$LOG_JOB"
+        printf 'job-log %s running stderr\n' "$$LOG_JOB" >&2
+        : >"/output/$$LOG_JOB-running"
+        IFS= read -r release </tmp/log-release
+        test "$$release" = release
+        printf 'job-log %s exiting stdout\n' "$$LOG_JOB"
+        printf 'job-log %s exiting stderr\n' "$$LOG_JOB" >&2
+        printf 'failed\n' >"/output/$$LOG_JOB"
+        exit 19
+    triggers:
+      schedule:
+        - cron: "* * * * *"
+          timezone: UTC
+          missed_fires: skip
+          concurrency: forbid
+  failure-disabled:
+    <<: *failed-job
+    logging: {driver: none}
+    environment: {LOG_JOB: failure-disabled}
+secrets:
+  message:
+    environment: JOB_MESSAGE

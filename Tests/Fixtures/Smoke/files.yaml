@@ -1,0 +1,62 @@
+include:
+  - path: component/compose.yaml
+    env_file: component/values.env
+services:
+  web:
+    image: alpine:3.22
+    network_mode: none
+    command: [tail, -f, /dev/null]
+    volumes: [/scratch]
+    environment: {HOOK_INHERITED: original, HOOK_UNSET: remove}
+    configs:
+      - {source: greeting, target: /greeting}
+      - {source: included, target: /included}
+    secrets: [token]
+    post_start:
+      - command: [sh, -ec, 'test -z "$${HOOK_UNSET+x}"; test "$$HOOK_INHERITED" = hook; cat /greeting > /scratch/started']
+        environment: [HOOK_INHERITED=hook, HOOK_UNSET]
+    pre_stop:
+      - command: [sh, -ec, "echo stopped > /scratch/stopped"]
+    develop:
+      watch:
+        - action: sync+exec
+          path: ./assets
+          target: /app
+          initial_sync: true
+          ignore: ["*.private"]
+          exec:
+            command: [sh, -ec, 'test "$$HOOK_INHERITED" = watch; echo updated >> /scratch/reloads']
+            environment: {HOOK_INHERITED: watch}
+configs:
+  greeting:
+    content: welcome
+secrets:
+  token:
+    environment: TEST_TOKEN
+jobs:
+  check:
+    image: alpine:3.22
+    network_mode: none
+    profiles: [checks]
+    env_file: checks.env
+    command: [sh, -ec, 'test "$$CHECK_SOURCE" = enabled; echo checked']
+    triggers:
+      manual: true
+  init:
+    image: alpine:3.22
+    network_mode: none
+    command: [sh, -ec, "echo prepare"]
+    depends_on:
+      check: {condition: service_completed_successfully, required: false}
+    triggers:
+      manual: true
+  print:
+    image: alpine:3.22
+    network_mode: none
+    env_file: manual.env
+    label_file: manual.labels
+    command: [sh, -ec, 'test "$$JOB_SOURCE" = manual; echo run-job; exit 31']
+    depends_on:
+      init: {condition: service_completed_successfully}
+    triggers:
+      manual: true
