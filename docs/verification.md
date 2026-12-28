@@ -369,7 +369,7 @@ It leaves the selected builder in place.
 | [smoke-health-diagnostics.sh](../scripts/smoke-health-diagnostics.sh) | Startup output during `up --wait`, failed probes, credential redaction, timeouts, recovery, and event replay |
 | [smoke-health-diagnostics.sh --one-off](../scripts/smoke-health-diagnostics.sh) | Detached one-off health, disabled probes, retained exit status, no automatic restart, and removal with `--rm` |
 | [smoke-exit.sh](../scripts/smoke-exit.sh) | Foreground exit policies, timestamps, attachment filters, and reuse of an existing worker |
-| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Exit codes from `wait`, `attach`, and all three foreground exit policies, completion dependencies through the final `start --wait` check, cancellation without teardown, and unknown historical status |
+| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Exit codes from `wait`, `attach`, and all three foreground exit policies, observed exit recovery in a fresh invocation, completion dependencies through `start --wait`, cancellation without teardown, and unknown unobserved exits |
 | [smoke-attach.sh](../scripts/smoke-attach.sh) | Live output without replay, signal forwarding, cancellation, and a terminal with closed stdin |
 | [smoke-attach-resize.py](../scripts/smoke-attach-resize.py) | Terminal sizes on a selected replica and a detached run, an unaffected peer, and a guest redraw on reattachment at the same size |
 | [smoke-observation.sh](../scripts/smoke-observation.sh) | Pipe control bytes, split terminal detach keys, reattachment, restored terminal settings, exit status, and history |

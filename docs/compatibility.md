@@ -722,7 +722,8 @@ Scheduled jobs keep checking in the background until they see a stopped guest or
 For a running Linux guest started with `container start`, `wait` and `attach --no-stdin` can receive the exit code from the live Apple runtime.
 The runtime must accept the observation before the guest exits.
 Compose checks the API server, configuration, creation time, and start time before it waits on that guest's runtime endpoint.
-Waiting for an independent service does not save an exit code for later commands.
+When `wait` observes an independent exit, later `wait` and `ps` commands can recover the code while the same Apple API server still identifies the stopped start.
+Apple Container 1.8 loses that start identity when its API server reloads.
 Cancelling the wait closes Compose's local connection and leaves the guest running.
 Apple's Linux runtime can keep the pending wait request until the guest exits.
 Apple Container 1.8 omits historical exit codes from inventory.

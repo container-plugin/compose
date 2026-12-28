@@ -131,16 +131,16 @@ def verify(compose, inventory, project, gate):
     require(start["state"] == "running" and start.get("startedDate"), str(start))
     release = gate / "release"
 
-    def check_gate(child):
+    def check_gate(child, command="wait"):
         try:
             child.wait(timeout=1.5)
         except subprocess.TimeoutExpired:
             pass
         else:
-            raise RuntimeError("compose wait exited before the guest was released")
+            raise RuntimeError(f"compose {command} exited before the guest was released")
         require(inventory()[app] == start and not release.exists(),
                 f"{app} no longer holds at its exit gate")
-        require(child.poll() is None, "compose wait exited while the guest was running")
+        require(child.poll() is None, f"compose {command} exited while the guest was running")
 
     def no_live_group_members(group):
         rows = call("/bin/ps", "-axo", "pgid=,stat=", timeout=3).splitlines()
@@ -161,20 +161,37 @@ def verify(compose, inventory, project, gate):
     call("container", "exec", app, "test", "-p", "/tmp/tick")
     print(f"SIGINT cancelled compose wait with status {code}; the same guest is running", flush=True)
 
-    with launch([*compose, "wait", "app"]) as job, launch(
-        [*compose, "attach", "--no-stdin", "--sig-proxy=false", "app"]
-    ) as attached:
+    with launch([*compose, "wait", "app"]) as job:
         check_gate(job[0])
-        require(attached[0].poll() is None, "attach exited before the guest was released")
         release.write_text("37\n")
         code, stdout, stderr = finish(job, 15)
         require(code == 37 and stdout.strip() == f'container "{app}" exited with status code 37',
                 f"compose wait returned {code}, expected the live exit status 37\n{stdout}{stderr}")
-        code, stdout, stderr = finish(attached, 15)
-        require(code == 37 and "native-exit-marker" in stdout,
-                f"compose attach returned {code}, expected guest output and status 37\n{stdout}{stderr}")
     require(until(lambda: inventory()[app]["state"] == "stopped", 10), f"{app} never stopped")
-    print("Both wait and attach returned the guest's exit status 37", flush=True)
+    summary = json.loads(call(*compose, "ps", "--all", "--format", "json", "app"))
+    require(summary["State"] == "exited" and summary["ExitCode"] == 37, str(summary))
+    output = call(*compose, "wait", "app", expected=37)
+    require(output.strip() == f'container "{app}" exited with status code 37', output)
+    print("A fresh ps and wait recovered the exit status 37", flush=True)
+
+    (gate / "ready").unlink()
+    release.unlink()
+    call("container", "start", app, timeout=30)
+    require(until((gate / "ready").is_file, 15), f"{app} never reached its exit gate")
+    start = inventory()[app]
+    with launch([*compose, "attach", "--no-stdin", "--sig-proxy=false", "app"]) as attached:
+        check_gate(attached[0], "attach")
+        release.write_text("43\n")
+        code, stdout, stderr = finish(attached, 15)
+        require(code == 43 and "native-exit-marker" in stdout,
+                f"compose attach returned {code}, expected guest output and status 43\n{stdout}{stderr}")
+    require(until(lambda: inventory()[app]["state"] == "stopped", 10), f"{app} never stopped")
+    summary = json.loads(call(*compose, "ps", "--all", "--format", "json", "app"))
+    require(summary["State"] == "exited" and summary["ExitCode"] is None, str(summary))
+    output = call(*compose, "wait", "app")
+    require(output.strip() == f'container "{app}" stopped', output)
+    print("Attach returned 43 on the restarted guest. Later commands ignored the previous exit",
+          flush=True)
 
 
 def verify_live_consumers(compose, inventory, project, gate):
