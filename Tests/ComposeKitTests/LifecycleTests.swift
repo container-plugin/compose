@@ -10374,17 +10374,18 @@ private struct LifecycleFixture {
       exit 0
     fi
     if [ "$action" = start ] && [ -p phase-start-notice ]; then
-      case "$*" in
+      for phase_name do :; done
+      case "$phase_name" in
         lifecycle-db-1)
           exec 7<>phase-start-notice
-          read -r -t 3 ready <&7 || exit 95
+          read -r -t 15 ready <&7 && [ "$ready" = ready ] || exit 95
           ;;
-        "--attach lifecycle-zpeer-1"|lifecycle-zpeer-1)
-          printf 'blocked launch entered\n' >>actions
+        lifecycle-zpeer-1)
           exec 7<>phase-start-notice
-          printf 'ready\n' >&7
           exec 8<>phase-start-gate
-          read -r -t 4 unblock <&8 || {
+          printf 'blocked launch entered\n' >>actions
+          printf 'ready\n' >&7
+          read -r -t 15 unblock <&8 || {
             printf 'blocked launch reached its own deadline\n' >>actions
             exit 96
           }
