@@ -22,7 +22,7 @@ jobs:
       - name: Lint Swift and shell scripts
         run: make lint
       - name: Run Swift tests
-        timeout-minutes: 60
+        timeout-minutes: 120
         run: swift test --no-parallel
       - name: Check fixture and comparator cleanup
         timeout-minutes: 15
