@@ -78,6 +78,7 @@ The bundles contain the Compose schema, JSON meta-schemas, and dependency privac
 Keep `NOTICE` and `Licenses` at the root of the `compose` directory.
 The archive is a local build for the host architecture.
 The build process does not sign it with a Developer ID or notarize it.
+Maintainers preparing a signed cask can follow the [Homebrew release runbook](homebrew-release.md).
 
 ## Uninstall
 
