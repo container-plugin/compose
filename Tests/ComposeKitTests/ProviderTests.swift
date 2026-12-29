@@ -116,9 +116,12 @@ struct ProviderTests {
           try gate.write(contentsOf: Data("teardown\n".utf8))
         }
       } else {
-        fixture.remove()
+        fixture.signalAttachedWorkers()
       }
-      #expect(exits.wait(timeout: .now() + 10) == .success)
+      try #require(exits.wait(timeout: .now() + 10) == .success)
+      if outcome != "lost-directory" {
+        try FileManager.default.removeItem(at: fixture.directory)
+      }
       #expect(bindListener() == 0)
       #expect(ContinuousClock.now < cleanupDeadline, "Cleanup exceeded the fixture watchdog budget")
       #expect(try unrelated.pollExit() == nil)
@@ -160,9 +163,12 @@ struct ProviderTests {
     if lostDirectory {
       try FileManager.default.removeItem(at: fixture.directory)
     } else {
-      fixture.remove()
+      fixture.signalAttachedWorkers()
     }
     try #require(finished.wait(timeout: .now() + 5) == .success)
+    if !lostDirectory {
+      try FileManager.default.removeItem(at: fixture.directory)
+    }
     #expect(attached.terminationReason == .exit && attached.terminationStatus == 0)
     #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
   }
@@ -1448,13 +1454,17 @@ private struct ProviderFixture {
   }
 
   func remove() {
+    signalAttachedWorkers()
+    try? FileManager.default.removeItem(at: directory)
+  }
+
+  func signalAttachedWorkers() {
     let manager = FileManager.default
     let entries =
       (try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
     for fifo in entries where fifo.pathExtension == "fifo" {
       closeFixturePipe(fifo)
     }
-    try? manager.removeItem(at: directory)
   }
 
   func put(_ contents: String, in file: String) throws {
@@ -1812,6 +1822,9 @@ private struct ProviderFixture {
             if [ "$1" = --attach ]; then
               if [ -f listen.pl ]; then
                 /usr/bin/perl listen.pl "$PPID" "$id.fifo"
+                if [ -f "records/$id.json" ]; then
+                  sed -i '' 's/"running","startedDate":"2026-01-01T01:00:01Z"/"stopped","startedDate":"2026-01-01T01:00:01Z"/' "records/$id.json"
+                fi
               else
                 while [ -p "$id.fifo" ]; do
                   if read -r -t 1 stopped <&3; then break; fi
