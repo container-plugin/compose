@@ -169,7 +169,7 @@ enum ServiceEnvironment {
     case .some(.object(let fields)):
       return try fields.mapValues { value in
         if value.isNull { return bareValue }
-        guard let string = value.scalarText else {
+        guard let string = value.assignmentText else {
           throw ComposeError("\(field) values must be scalars")
         }
         return .string(string)
