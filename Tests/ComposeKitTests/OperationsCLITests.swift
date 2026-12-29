@@ -968,9 +968,13 @@ struct OperationsCLITests {
       peer.waitUntilExit()
     }
     let child = fixture.command(["-p", "demo"] + arguments)
+    let diagnostic = fixture.directory.appendingPathComponent("worker-diagnostic")
+    try Data().write(to: diagnostic)
+    let errors = try FileHandle(forWritingTo: diagnostic)
+    defer { try? errors.close() }
     child.standardInput = FileHandle.nullDevice
     child.standardOutput = FileHandle.nullDevice
-    child.standardError = FileHandle.nullDevice
+    child.standardError = errors
     let exited = DispatchSemaphore(value: 0)
     child.terminationHandler = { _ in exited.signal() }
     try child.run()
@@ -1015,7 +1019,11 @@ struct OperationsCLITests {
       try "\(status)".write(to: release, atomically: true, encoding: .utf8)
     }
     try #require(exited.wait(timeout: .now() + .seconds(6)) == .success)
-    #expect(child.terminationStatus == status && child.terminationReason == .exit)
+    let details = try String(contentsOf: diagnostic, encoding: .utf8)
+    #expect(
+      child.terminationStatus == status && child.terminationReason == .exit,
+      "Expected exit \(status), got \(child.terminationStatus) (\(child.terminationReason)): \(details)"
+    )
     let workersDeadline = DispatchTime.now() + .seconds(2)
     func workersExited() -> Bool {
       pids.allSatisfy { kill($0, 0) == -1 && errno == ESRCH }
