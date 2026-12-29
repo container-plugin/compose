@@ -56,6 +56,54 @@ struct ProjectLayersCLITests {
     #expect(model["networks"]["net"]["labels"] == ["z=z", "a=a", "c=c"])
   }
 
+  @Test func normalizesNumericAssignmentValues() throws {
+    let fixture = try EnvironmentControlsFixture()
+    defer { fixture.remove() }
+    let source = """
+      services:
+        app:
+          image: alpine
+          environment: &values
+            LARGE: 1000000000.0
+            FRACTION: -1000000.25
+            SMALL: 0.00001
+            INTEGER: 1000000000
+            TEXT: '1000000000'
+          labels: *values
+          annotations: *values
+          sysctls: *values
+          build: {args: *values, labels: *values}
+          deploy: {labels: *values}
+      """
+    try fixture.write("compose.yaml", source)
+    try fixture.write(
+      "canonical.yaml",
+      source
+        .replacingOccurrences(of: "1000000000.0", with: "'1e+09'")
+        .replacingOccurrences(of: "-1000000.25", with: "'-1.00000025e+06'")
+        .replacingOccurrences(of: "0.00001", with: "'1e-05'"))
+    let expected: Value = [
+      "LARGE": "1e+09", "FRACTION": "-1.00000025e+06", "SMALL": "1e-05",
+      "INTEGER": "1000000000", "TEXT": "1000000000",
+    ]
+    for format in ["json", "yaml"] {
+      let model = try render(in: fixture.directory, format: format)
+      let app = model["services"]["app"]
+      for assignments in [
+        app["environment"], app["labels"], app["annotations"], app["sysctls"],
+        app["build"]["args"], app["build"]["labels"], app["deploy"]["labels"],
+      ] {
+        #expect(assignments == expected)
+      }
+    }
+    let numericHash = try fixture.succeed(["-p", "probe", "config", "--hash", "*"])
+    let canonicalHash = try fixture.succeed([
+      "-p", "probe", "-f", "canonical.yaml", "config", "--hash", "*",
+    ])
+    #expect(numericHash.hasPrefix("app "))
+    #expect(numericHash == canonicalHash)
+  }
+
   @Test(arguments: ["json", "yaml"])
   func mergesLayeredAssignmentsByTheFirstEqualsSign(_ format: String) throws {
     let directory = try envFixtureDirectory()

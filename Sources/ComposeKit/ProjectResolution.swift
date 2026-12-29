@@ -1,20 +1,5 @@
 import Foundation
 
-extension Value {
-  var resourceScalarText: String? {
-    guard case .double(let number) = self, number.isFinite, abs(number) >= 1_000_000,
-      let text = scalarText, !text.contains("e")
-    else { return scalarText }
-    let magnitude = text.drop(while: { $0 == "-" })
-    let exponent = magnitude.prefix(while: { $0 != "." }).count - 1
-    let digits = magnitude.filter { $0 != "." }
-    let fractionalDigits = digits.reversed().drop(while: { $0 == "0" }).reversed().dropFirst()
-    let fraction = fractionalDigits.isEmpty ? "" : ".\(String(fractionalDigits))"
-    let power = exponent < 10 ? "0\(exponent)" : String(exponent)
-    return "\(number < 0 ? "-" : "")\(digits.prefix(1))\(fraction)e+\(power)"
-  }
-}
-
 extension Project {
   @discardableResult
   mutating func selectProfiles(
@@ -220,7 +205,7 @@ extension Project {
   }
 
   private func resourceMapping(_ value: Value, path: String) throws -> Value {
-    var entries = value.object.mapValues { Value.string($0.resourceScalarText ?? "") }
+    var entries = value.object.mapValues { Value.string($0.assignmentText ?? "") }
     for item in value.array {
       guard let text = item.string else { throw ComposeError("expected a string in \(path)") }
       let pieces = text.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)

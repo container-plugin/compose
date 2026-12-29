@@ -657,7 +657,7 @@ struct ProjectDocuments {
             if case .reset = value { return nil }
             let item: Value
             if case .overrideValue = value { item = merged } else { item = value }
-            return item.resourceScalarText.map { name + "=" + $0 } ?? name
+            return item.assignmentText.map { name + "=" + $0 } ?? name
           }.sorted().map(Value.string)
         }
         return source.array.compactMap { entry in

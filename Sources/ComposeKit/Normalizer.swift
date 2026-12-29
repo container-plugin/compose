@@ -127,9 +127,13 @@ struct Normalization {
     switch value {
     case .object(let input):
       return try input.reduce(into: Object()) { result, item in
-        result[item.key] =
-          item.value.isNull
-          ? (allowUnassigned ? .null : "") : .string(try at(item.key).scalar(item.value))
+        if item.value.isNull {
+          result[item.key] = allowUnassigned ? .null : ""
+        } else {
+          let entry = at(item.key)
+          guard let text = item.value.assignmentText else { throw entry.error("must be a scalar") }
+          result[item.key] = .string(try entry.string(.string(text)))
+        }
       }
     case .array(let input):
       return try input.enumerated().reduce(into: Object()) { result, item in
