@@ -111,12 +111,16 @@ struct ImageMount {
       let filter: Filter
       switch layer.mediaType {
       case MediaTypes.imageLayer, MediaTypes.dockerImageLayer,
-        "application/vnd.oci.image.layer.nondistributable.v1.tar":
+        "application/vnd.oci.image.layer.nondistributable.v1.tar",
+        "application/vnd.docker.image.rootfs.foreign.diff.tar":
         filter = .none
       case MediaTypes.imageLayerGzip, MediaTypes.dockerImageLayerGzip,
-        "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip":
+        "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip",
+        "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip":
         filter = .gzip
-      case MediaTypes.imageLayerZstd, MediaTypes.dockerImageLayerZstd: filter = .zstd
+      case MediaTypes.imageLayerZstd, MediaTypes.dockerImageLayerZstd,
+        "application/vnd.oci.image.layer.nondistributable.v1.tar+zstd":
+        filter = .zstd
       default: throw ComposeError("unsupported image mount layer media type '\(layer.mediaType)'")
       }
       return (try content(layer).path, filter)

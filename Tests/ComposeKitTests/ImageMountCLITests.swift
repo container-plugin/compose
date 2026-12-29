@@ -2,6 +2,7 @@ import ContainerizationArchive
 import ContainerizationOCI
 import Foundation
 import Testing
+import libzstd
 
 @testable import ComposeKit
 
@@ -121,11 +122,21 @@ struct ImageMountCLITests {
     #expect(try String(contentsOf: fixture.stagedMount(), encoding: .utf8) == "final")
   }
 
-  @Test(arguments: [false, true])
-  func mountsNondistributableLayers(export: Bool) throws {
+  @Test(
+    arguments: [false, true],
+    [
+      ("application/vnd.oci.image.layer.nondistributable.v1.tar+gzip", Filter.gzip),
+      ("application/vnd.oci.image.layer.nondistributable.v1.tar+zstd", Filter.zstd),
+      ("application/vnd.docker.image.rootfs.foreign.diff.tar", Filter.none),
+      ("application/vnd.docker.image.rootfs.foreign.diff.tar.gzip", Filter.gzip),
+    ]
+  )
+  func mountsRestrictedLayers(export: Bool, upperLayer: (mediaType: String, filter: Filter))
+    throws
+  {
     let fixture = try ImageMountFixture()
     defer { fixture.remove() }
-    try fixture.archive(nondistributable: true)
+    try fixture.archive(restrictedUpperLayer: upperLayer)
     if export {
       try FileManager.default.removeItem(at: fixture.cachedManifest())
     } else {
@@ -335,7 +346,7 @@ private struct ImageMountFixture {
 
   func archive(
     release: String = "final", revision: String = "source", nextPull: Bool = false,
-    nondistributable: Bool = false
+    restrictedUpperLayer: (mediaType: String, filter: Filter)? = nil
   ) throws {
     let base = try layer(
       "base.tar",
@@ -343,13 +354,12 @@ private struct ImageMountFixture {
         ("assets", nil), ("assets/removed", "lower"), ("ignored", "outside selection"),
         ("original", "linked from outside selection"),
       ],
-      mediaType: nondistributable
+      mediaType: restrictedUpperLayer != nil
         ? "application/vnd.oci.image.layer.nondistributable.v1.tar" : MediaTypes.imageLayer)
     let upper = try layer(
       "upper.tar", [("assets/.wh.removed", ""), ("assets/release", release)],
-      mediaType: nondistributable
-        ? "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip" : MediaTypes.imageLayer,
-      filter: nondistributable ? .gzip : .none,
+      mediaType: restrictedUpperLayer?.mediaType ?? MediaTypes.imageLayer,
+      filter: restrictedUpperLayer?.filter ?? .none,
       withLink: true)
     let configuration = OCIBlob(
       Data(#"{"config":{"Volumes":{"/data":{}}}}"#.utf8), type: MediaTypes.imageConfig)
@@ -381,7 +391,8 @@ private struct ImageMountFixture {
     withLink: Bool = false
   ) throws -> OCIBlob {
     let url = directory.appendingPathComponent(name)
-    let writer = try ArchiveWriter(format: .pax, filter: filter, file: url)
+    let writer = try ArchiveWriter(
+      format: .pax, filter: filter == .zstd ? .none : filter, file: url)
     for (path, value) in contents {
       try Self.append(path, data: value.map { Data($0.utf8) }, to: writer)
     }
@@ -406,7 +417,21 @@ private struct ImageMountFixture {
       try writer.writeEntry(entry: alias, data: nil)
     }
     try writer.finishEncoding()
-    return OCIBlob(try Data(contentsOf: url), type: mediaType)
+    let bytes = try Data(contentsOf: url)
+    return OCIBlob(filter == .zstd ? try zstd(bytes) : bytes, type: mediaType)
+  }
+
+  private func zstd(_ input: Data) throws -> Data {
+    var compressed = Data(count: ZSTD_compressBound(input.count))
+    let size = compressed.withUnsafeMutableBytes { destination in
+      input.withUnsafeBytes { source in
+        ZSTD_compress(
+          destination.baseAddress, destination.count, source.baseAddress, source.count, 1)
+      }
+    }
+    try #require(ZSTD_isError(size) == 0)
+    compressed.count = size
+    return compressed
   }
 
   private static func append(_ path: String, data: Data?, to writer: ArchiveWriter) throws {
