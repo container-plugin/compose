@@ -286,6 +286,7 @@ The fixture leaves Keychain login and credentials for external registries untest
 
 Run `make smoke-image-push` to check service image pushes separately.
 The [image push test](../scripts/smoke-image-push.py) uses a private HTTPS registry and a stub for the Apple image store.
+CI runs the HTTPS project transport and image push checks against the packaged executable.
 Set `binary` to the absolute path of the executable under test. Use the scripts directly to select a case or reuse that executable.
 
 ```sh
