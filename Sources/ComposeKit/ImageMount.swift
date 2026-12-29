@@ -110,8 +110,12 @@ struct ImageMount {
     try manifest.layers.map { layer in
       let filter: Filter
       switch layer.mediaType {
-      case MediaTypes.imageLayer, MediaTypes.dockerImageLayer: filter = .none
-      case MediaTypes.imageLayerGzip, MediaTypes.dockerImageLayerGzip: filter = .gzip
+      case MediaTypes.imageLayer, MediaTypes.dockerImageLayer,
+        "application/vnd.oci.image.layer.nondistributable.v1.tar":
+        filter = .none
+      case MediaTypes.imageLayerGzip, MediaTypes.dockerImageLayerGzip,
+        "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip":
+        filter = .gzip
       case MediaTypes.imageLayerZstd, MediaTypes.dockerImageLayerZstd: filter = .zstd
       default: throw ComposeError("unsupported image mount layer media type '\(layer.mediaType)'")
       }
