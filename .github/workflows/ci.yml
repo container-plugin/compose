@@ -4,40 +4,194 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('compose-ci-pr-{0}', github.event.pull_request.number) || format('compose-ci-run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
+  route:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.changes.outputs.scope }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+          persist-credentials: false
+      - name: Select verification scope
+        id: changes
+        shell: bash
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_FORCED: ${{ github.event.forced }}
+        run: |
+          scope=full
+          base=
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git rev-parse --verify 'HEAD^2^{commit}' >/dev/null
+            base=HEAD^1
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$PUSH_FORCED" == false &&
+                  "$PUSH_BEFORE" =~ ^[0-9a-f]{40}$ ]] &&
+                  git merge-base --is-ancestor "$PUSH_BEFORE" HEAD 2>/dev/null; then
+            base=$PUSH_BEFORE
+          fi
+
+          if [[ -n "$base" ]]; then
+            diff=(git diff --no-renames --no-ext-diff --no-textconv --ignore-submodules=none)
+            metadata=(
+              ':(top,exclude,literal)README.md'
+              ':(top,exclude,literal)CONTRIBUTING.md'
+              ':(top,exclude,glob)docs/**/*.md'
+              ':(top,exclude,literal).github/dependabot.yaml'
+              ':(top,exclude,literal).github/dependabot.yml'
+            )
+            product_changes=$("${diff[@]}" --name-only "$base" HEAD -- "${metadata[@]}" ':(top,exclude,glob)Tests/ComposeKitTests/**')
+            if [[ -z "$product_changes" ]]; then
+              test_changes=$("${diff[@]}" --name-only "$base" HEAD -- "${metadata[@]}")
+              if [[ -n "$test_changes" ]]; then
+                scope=tests
+              else
+                scope=metadata
+              fi
+              "${diff[@]}" --check "$base" HEAD --
+            fi
+          fi
+          printf 'scope=%s\n' "$scope" >> "$GITHUB_OUTPUT"
+      - name: Parse the Dependabot config
+        if: github.event_name != 'workflow_dispatch'
+        run: |
+          ruby -ryaml -e '
+            files = Dir.glob(".github/dependabot.{yaml,yml}")
+            abort "Multiple Dependabot configs" if files.length > 1
+            files.each do |file|
+              config = YAML.safe_load_file(file)
+              abort "Expected Dependabot version 2 and an updates list" unless
+                config.is_a?(Hash) && config["version"] == 2 && config["updates"].is_a?(Array)
+            end
+          '
+
+  lint:
+    needs: route
+    if: needs.route.outputs.scope == 'tests' || needs.route.outputs.scope == 'full'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install ShellCheck 0.12.0
+        run: |
+          archive=shellcheck-v0.12.0.linux.x86_64.tar.xz
+          curl --fail --silent --show-error --location --output "$archive" \
+            "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/$archive"
+          printf '%s  %s\n' 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 "$archive" | sha256sum --check
+          tar -xJf "$archive" shellcheck-v0.12.0/shellcheck
+          printf '%s\n' "$PWD/shellcheck-v0.12.0" >> "$GITHUB_PATH"
+      - run: make lint
+
+  swift-tests:
+    needs: route
+    if: needs.route.outputs.scope == 'tests' || needs.route.outputs.scope == 'full'
     runs-on: macos-26
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up tools
-        run: |
-          swift --version
-          if ! command -v shellcheck; then brew install shellcheck; fi
-      - name: Lint Swift and shell scripts
-        run: make lint
-      - name: Run provider fixture tests
-        timeout-minutes: 30
-        run: swift test --no-parallel --filter 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-provider-tests.jsonl"
-      - name: Run remaining Swift tests
-        timeout-minutes: 120
-        run: swift test --skip-build --no-parallel --skip 'ComposeKitTests\.ProviderTests/' --event-stream-version 0 --event-stream-output-path "$RUNNER_TEMP/compose-other-tests.jsonl"
-      - name: Report recent Swift test events
-        if: failure()
-        run: |
-          for events in "$RUNNER_TEMP/compose-provider-tests.jsonl" "$RUNNER_TEMP/compose-other-tests.jsonl"; do
-            if [ -s "$events" ]; then
-              printf 'Recent test events from %s\n' "${events##*/}"
-              jq -c 'select(.payload.kind == "testStarted" or .payload.kind == "testEnded" or .payload.kind == "runEnded") | {kind: .payload.kind, test: .payload.testID}' "$events" | tail -20
-            fi
-          done
+      - name: Run Swift tests
+        timeout-minutes: 50
+        run: swift test --parallel
       - name: Check fixture and comparator cleanup
         timeout-minutes: 15
         run: make test-fixture-cleanup test-compare-lifetime
+
+  package:
+    needs: route
+    if: needs.route.outputs.scope == 'full'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build and validate the release package
-        run: make test-package
+        run: |
+          make test-package
+          mkdir .build/verified-package
+          tar -xzf .build/container-compose.tar.gz -C .build/verified-package
+      - name: Verify OCI project registry transport
+        run: python3 -B scripts/smoke-oci-transport.py --https-only .build/verified-package/compose/bin/compose
+      - name: Verify OCI image push integrity
+        run: python3 -B scripts/smoke-image-push.py --compose .build/verified-package/compose/bin/compose
+
+  reference:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out Docker Compose fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: docker/compose
+          path: .build/reference/docker-compose
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out Compose Go fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: compose-spec/compose-go
+          path: .build/reference/compose-go
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check out Compose Specification fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: compose-spec/compose-spec
+          path: .build/reference/compose-spec
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Run the pinned Compose comparison
+        timeout-minutes: 90
+        env:
+          DOCKER_COMPOSE_CHECKOUT: .build/reference/docker-compose
+          COMPOSE_GO_CHECKOUT: .build/reference/compose-go
+          COMPOSE_SPEC_CHECKOUT: .build/reference/compose-spec
+        run: |
+          if ! command -v go; then brew install go; fi
+          brew install docker docker-buildx
+          DOCKER_PLUGIN_DIR="$(brew --prefix docker-buildx)/lib/docker/cli-plugins"
+          export DOCKER_PLUGIN_DIR
+          make compare-pinned
+
+  verify:
+    needs: [route, lint, swift-tests, package, reference]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require applicable verification to pass
+        env:
+          SCOPE: ${{ needs.route.outputs.scope }}
+          ROUTE: ${{ needs.route.result }}
+          LINT: ${{ needs.lint.result }}
+          SWIFT_TESTS: ${{ needs.swift-tests.result }}
+          PACKAGE: ${{ needs.package.result }}
+          REFERENCE: ${{ needs.reference.result }}
+        run: |
+          test "$ROUTE" = success
+          case "$SCOPE" in
+            metadata) test "$LINT/$SWIFT_TESTS/$PACKAGE" = skipped/skipped/skipped ;;
+            tests) test "$LINT/$SWIFT_TESTS/$PACKAGE" = success/success/skipped ;;
+            full) test "$LINT/$SWIFT_TESTS/$PACKAGE" = success/success/success ;;
+            *) exit 1 ;;
+          esac
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$SCOPE" = full
+            test "$REFERENCE" = success
+          else
+            test "$REFERENCE" = skipped
+          fi

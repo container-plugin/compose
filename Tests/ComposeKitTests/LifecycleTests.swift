@@ -4867,11 +4867,25 @@ struct LifecycleTests {
             driver: json-file
             options: {mode: non-blocking, max-buffer-size: 64, max-size: 1, max-file: 16}
       """)
-    try fixture.prepareLogGate(seed: String(repeating: "oversized", count: 2_000) + "\nseed\n")
+    try fixture.prepareLogGate()
+    let ready = "attached\n"
+    try Data(ready.utf8).write(to: fixture.directory.appendingPathComponent("attach-ready"))
+    let seed = String(repeating: "oversized", count: 2_000) + "\nseed\n"
+    try Data(seed.utf8).write(to: fixture.directory.appendingPathComponent("seed"))
     let payload = "first\nsecond\nthird\n" + String(repeating: "overflow\n", count: 131_072)
     try Data(payload.utf8).write(to: fixture.directory.appendingPathComponent("burst"))
     try fixture.succeeds(["up", "-d", "db"])
     defer { try? fixture.succeeds(["down"]) }
+    let attachment = try fixture.launch(
+      ["attach", "--no-stdin", "--sig-proxy=false", "db"], capture: "buffer-attach-")
+    defer {
+      if attachment.child.isRunning {
+        kill(attachment.child.processIdentifier, SIGKILL)
+        attachment.child.waitUntilExit()
+      }
+    }
+    try fixture.awaitLiveOutput(ready, file: "buffer-attach-output")
+    try fixture.releaseLogGate("seed")
     do {
       let follower = try fixture.launch(["logs", "--follow", "--no-log-prefix", "db"])
       defer {
@@ -4890,17 +4904,21 @@ struct LifecycleTests {
       defer { close(descriptor) }
       try #require(flock(descriptor, LOCK_SH) == 0)
       try fixture.releaseLogGate("burst")
-      try #require(
-        fixture.waitForOutput("emitted", file: "burst-emitted", timeout: .seconds(5)))
       try fixture.releaseLogGate("finish")
+      // Live attachment finishes after the guest pipes drain, even while rotation is blocked.
+      let live = try fixture.result(attachment, timeout: .seconds(10))
+      try #require(live.status == 0, Comment(rawValue: live.error))
+      #expect(live.output.hasSuffix(payload))
     }
     try fixture.succeeds(["wait", "db"])
     let history = try fixture.invoke(["logs", "--no-log-prefix", "db"])
     let lines = history.output.split(separator: "\n")
     #expect(history.status == 0, Comment(rawValue: history.error))
-    #expect(lines.starts(with: ["seed", "first", "second", "third"]))
-    #expect(lines.dropFirst(4).allSatisfy { $0 == "overflow" })
-    #expect(lines.count < 14)
+    let seedIndex = try #require(lines.firstIndex(of: "seed"))
+    let retained = lines[seedIndex...]
+    #expect(retained.starts(with: ["seed", "first", "second", "third"]))
+    #expect(retained.dropFirst(4).allSatisfy { $0 == "overflow" })
+    #expect(retained.count < 14)
   }
 
   @Test func localLogDriverCanRotateEveryRecord() throws {
@@ -11473,12 +11491,6 @@ private struct LifecycleFixture {
                   mv "$path.new" "$path"
                   exit "${part#finish-reloaded:}" ;;
                 read-input) read -r -t 5 line; printf 'got input %s\n' "$line" >>actions ;;
-                burst)
-                  if [ -f burst ]; then
-                    cat burst
-                    printf 'emitted\n' >burst-emitted
-                  fi
-                  ;;
                 err-*) if [ -f "$part" ]; then cat "$part" >&2; fi ;;
                 *) if [ -f "$part" ]; then cat "$part"; fi ;;
               esac

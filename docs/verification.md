@@ -5,6 +5,20 @@ Start with the Swift and packaging tests.
 The Docker comparisons need the Docker CLI. The unpinned targets use its installed Compose plugin.
 Start Apple Container for the native tests and checks that dispatch the installed plugin through `container compose`.
 
+## Pull request and full verification
+
+GitHub Actions checks the test merge commit for each pull request and the changed range for pushes to `main`. Changes limited to `README.md`, `CONTRIBUTING.md`, Markdown under `docs/`, and Dependabot configuration run Git whitespace and configuration checks on Linux. Swift test changes also run lint, the parallel Swift Testing suite, and the fixture and comparator lifetime checks. Other changes and pushes without a provable base also validate the release archive and exercise that exact archive against the HTTPS OCI registry fixtures.
+
+Lint, Swift tests, and the release package run in independent jobs when applicable. The `verify` job reports whether all applicable jobs passed. Only new commits on the same pull request cancel its superseded workflow runs.
+
+Select **Run workflow** for **CI** in GitHub Actions to run full verification and the pinned Compose comparison. The independent reference job uses the three source revisions recorded in the comparator and prints the reference CLI version, fixture revisions, and counts for each mode. Run `make compare-pinned` for the same comparison locally.
+
+### Verify the Apple guest
+
+For a runtime change, install the tested package on a disposable Apple silicon Mac with Apple Container and run the relevant [native checks](#exercise-apple-container). Record the client and server versions, the package revision, and the fixture result in the pull request. Check both the observable guest behavior and the final inventory.
+
+For builder changes, run the named [Buildx check](#exercise-apple-container) with its disposable backend. The hosted macOS CI runner lacks the nested virtualization required to start an Apple Container guest. Use the native smoke commands on the dedicated Mac for guest exit status, filesystem, and connectivity evidence.
+
 ## Swift and packaging
 
 Install the [build tools](installation.md#build-and-install), Python 3 and ShellCheck, then run the following commands.
@@ -27,8 +41,8 @@ The tests remove one replica during a stop, start, or delete request and check t
 They also check failed requests, same-name replacements, unavailable inventory, and explicit starts and recreations.
 Use `swift test --filter attachedAutoRemovalWithdrawsForeignAliases` to check a short-lived `run --rm --use-aliases` guest.
 The consumer must drop the alias even when the launcher misses the running state.
-Use `swift test --no-parallel --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
-Use `swift test --no-parallel --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
+Use `swift test --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
+Use `swift test --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
 The consumer must drop a stopped guest's name even if the attachment is still open or the scheduler missed the start or exit.
 The waiter must receive exit code 17 when the host refresh delays the result.
 Use `swift test --filter psAndStatsUseDockerConfigFormats` to check Docker CLI format preferences and command-line overrides.
@@ -40,7 +54,7 @@ swift test --filter 'LaunchProxyTests|scheduledJobUsesDockerConfigFromRegistrati
 swift test --filter 'InheritedEntrypointCLITests|appliesOrdinaryBindMountsWithExplicitDefaultOrCompatibilityOptions'
 swift test --filter 'allResourcesConvergesWithoutActiveServices|upWithoutStartIgnoresAttachmentSelection'
 swift test --filter 'configWritesThroughAnExplicitOutputPath|configRejectsSpecialOutputWithoutReplacingIt|configReportsAnUnwritableOutputWithoutReplacingIt|configDoesNotCreateMissingOutputParents'
-swift test --no-parallel --filter 'queuedScheduleRecoversAfterDeletingItsPriorRun|rejectedQueuedLaunchKeepsThePriorJob|replacementDuringQueuedRetirementKeepsThePriorVolume|acceptedQueuedScheduleDoesNotRepeatARejectedCreateAfterRestart|restartedQueuedScheduleRetainsCompletedPrerequisite|scheduledJobUsesLiveHealthOfAnotherSchedule|resumedScheduleRestoresHealthObservationWithoutAnotherFire'
+swift test --filter 'queuedScheduleRecoversAfterDeletingItsPriorRun|rejectedQueuedLaunchKeepsThePriorJob|replacementDuringQueuedRetirementKeepsThePriorVolume|acceptedQueuedScheduleDoesNotRepeatARejectedCreateAfterRestart|restartedQueuedScheduleRetainsCompletedPrerequisite|scheduledJobUsesLiveHealthOfAnotherSchedule|resumedScheduleRestoresHealthObservationWithoutAnotherFire'
 ```
 
 The schedule cases cover prior-run retirement, recovery of a pending fire, an already accepted create, completed prerequisites, and health observations across independent schedules.
@@ -286,6 +300,7 @@ The fixture leaves Keychain login and credentials for external registries untest
 
 Run `make smoke-image-push` to check service image pushes separately.
 The [image push test](../scripts/smoke-image-push.py) uses a private HTTPS registry and a stub for the Apple image store.
+CI runs the HTTPS project transport and image push checks against the packaged executable.
 Set `binary` to the absolute path of the executable under test. Use the scripts directly to select a case or reuse that executable.
 
 ```sh

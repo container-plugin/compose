@@ -4,16 +4,8 @@ import Testing
 
 struct ProviderTests {
   @Test func removingProviderFixturesReleasesAttachedWorkersAndListeners() throws {
-    let peers = Pipe()
-    let unrelated = Process()
-    unrelated.executableURL = URL(fileURLWithPath: "/bin/cat")
-    unrelated.standardInput = peers
-    unrelated.standardOutput = FileHandle.nullDevice
-    try unrelated.run()
-    defer {
-      try? peers.fileHandleForWriting.close()
-      unrelated.waitUntilExit()
-    }
+    let unrelated = try startUnrelatedFixtureProcess()
+    defer { unrelated.stop() }
 
     for outcome in ["success", "failure", "cancel", "lost-directory"] {
       let fixture = try ProviderFixture()
@@ -79,7 +71,7 @@ struct ProviderTests {
       let workers = fields.dropFirst().compactMap { pid_t($0) }
       try #require(port > 0 && fields.count == 5 && Set(workers).count == 4)
       try #require(workers.allSatisfy { $0 > 1 && kill($0, 0) == 0 })
-      try #require(unrelated.isRunning)
+      try #require(unrelated.pollExit() == nil)
       let exits = DispatchGroup()
       let monitors = workers.map { pid in
         let monitor = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit)
@@ -129,7 +121,7 @@ struct ProviderTests {
       #expect(exits.wait(timeout: .now() + 10) == .success)
       #expect(bindListener() == 0)
       #expect(ContinuousClock.now < cleanupDeadline, "Cleanup exceeded the fixture watchdog budget")
-      #expect(unrelated.isRunning)
+      #expect(try unrelated.pollExit() == nil)
       #expect(!FileManager.default.fileExists(atPath: fixture.directory.path))
     }
   }
