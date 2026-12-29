@@ -555,6 +555,7 @@ struct SharedVolumesCLITests {
         data:
           image: alpine:local
           network_mode: none
+          healthcheck: {disable: true}
           volumes: [/scratch]
       """)
     defer { fixture.remove() }
@@ -579,6 +580,7 @@ struct SharedVolumesCLITests {
         data:
           image: alpine:local
           network_mode: none
+          healthcheck: {disable: true}
           volumes: [/scratch]
       """)
     defer { fixture.remove() }
@@ -588,6 +590,7 @@ struct SharedVolumesCLITests {
       "run", "--rm", "-T", "--name", "cleanup", "data", String(code),
     ])
     #expect(result.status == code, Comment(rawValue: result.error))
+    #expect(!result.error.contains("automatic removal"), Comment(rawValue: result.error))
     let failedInventory = fixture.directory.appendingPathComponent("volume-cleanup-failed")
     #expect(FileManager.default.fileExists(atPath: failedInventory.path))
     let actions = try fixture.actions()
