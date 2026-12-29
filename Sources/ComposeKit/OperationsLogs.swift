@@ -920,6 +920,10 @@ private func followOperationLogs(
           continue
         }
         try streams.remove(at: index).finish()
+        if let current = active[record.id], !current.isSameContainer(as: record) {
+          discovery?.pending[record.id] = .native(record)
+          discovery?.nextInventoryCheck = .now
+        }
       }
       nextActiveCheck = .now + .milliseconds(250)
     }
