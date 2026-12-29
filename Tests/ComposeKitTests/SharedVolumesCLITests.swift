@@ -559,8 +559,8 @@ struct SharedVolumesCLITests {
     let result = try fixture.invoke([
       "run", "--rm", "-T", "--name", "cleanup", "data", String(code),
     ])
-    #expect(result.status == code)
-    #expect(try fixture.volumes().isEmpty)
+    #expect(result.status == code, Comment(rawValue: result.error))
+    #expect(try fixture.volumes().isEmpty, Comment(rawValue: result.error))
     let actions = try fixture.actions()
     #expect(actions.count == 2)
     #expect(actions.last == actions.first?.replacingOccurrences(of: "create", with: "delete"))
