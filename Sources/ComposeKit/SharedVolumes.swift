@@ -46,7 +46,21 @@ extension Engine {
     let inventory: [ContainerRecord]
     let current: [ResourceRecord]
     do {
-      inventory = try cli.inventory()
+      let deadline = DispatchTime.now() + .seconds(5)
+      let poll = DispatchSemaphore(value: 0)
+      while true {
+        do {
+          inventory = try cli.supervisionInventory {
+            guard .now() < deadline else {
+              throw ComposeError("timed out waiting for container inventory")
+            }
+          }
+          break
+        } catch {
+          guard .now() < deadline else { throw error }
+          _ = poll.wait(timeout: min(deadline, .now() + .milliseconds(100)))
+        }
+      }
       current = try cli.resources("volume")
     } catch {
       warn("cannot check anonymous volumes for removal: \(error.localizedDescription)")

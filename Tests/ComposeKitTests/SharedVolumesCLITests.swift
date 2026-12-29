@@ -571,6 +571,40 @@ struct SharedVolumesCLITests {
     #expect(actions.last == actions.first?.replacingOccurrences(of: "create", with: "delete"))
   }
 
+  @Test(arguments: [0, 23], ["transient", "unavailable", "in-use", "replacement"])
+  func preservesRunStatusWhenAnonymousVolumeInventoryFails(_ code: Int, mode: String) throws {
+    let fixture = try MountFixture(
+      """
+      services:
+        data:
+          image: alpine:local
+          network_mode: none
+          volumes: [/scratch]
+      """)
+    defer { fixture.remove() }
+    let injection = fixture.directory.appendingPathComponent("volume-cleanup-failure")
+    try Data(mode.utf8).write(to: injection)
+    let result = try fixture.invoke([
+      "run", "--rm", "-T", "--name", "cleanup", "data", String(code),
+    ])
+    #expect(result.status == code, Comment(rawValue: result.error))
+    let failedInventory = fixture.directory.appendingPathComponent("volume-cleanup-failed")
+    #expect(FileManager.default.fileExists(atPath: failedInventory.path))
+    let actions = try fixture.actions()
+    let creation = try #require(actions.first)
+    let volume = try #require(creation.split(separator: " ").last.map(String.init))
+    if mode == "transient" {
+      #expect(try fixture.volumes().isEmpty, Comment(rawValue: result.error))
+      #expect(actions == [creation, "volume delete \(volume)"])
+    } else {
+      #expect(try fixture.volumes() == [volume], Comment(rawValue: result.error))
+      #expect(actions == [creation])
+      if mode == "unavailable" {
+        #expect(result.error.contains("cannot check anonymous volumes for removal"))
+      }
+    }
+  }
+
   @Test(arguments: ["original", "replacement"])
   func failedInitRemovesOnlyItsOwnAnonymousVolume(_ owner: String) throws {
     let fixture = try MountFixture(
@@ -1644,6 +1678,14 @@ private struct MountFixture {
           printf 'fixture inventory temporarily unavailable\n' >&2
           exit 97
         fi
+        if [ -f volume-cleanup-failure ] && [ -f volume-cleanup-ready ]; then
+          mode=$(cat volume-cleanup-failure)
+          if [ "$mode" = unavailable ] || [ ! -f volume-cleanup-failed ]; then
+            touch volume-cleanup-failed
+            printf 'fixture inventory temporarily unavailable\n' >&2
+            exit 97
+          fi
+        fi
         if [ -f pending-removal ] && [ -f staged-path ]; then
           [ -f "$(cat staged-path)" ] || exit 98
         fi
@@ -1656,6 +1698,18 @@ private struct MountFixture {
           else
             rm records/cleanup.json
           fi
+          if [ -f volume-cleanup-failure ]; then touch volume-cleanup-observe; fi
+        elif [ -f volume-cleanup-observe ] && [ ! -f volume-cleanup-ready ]; then
+          case $(cat volume-cleanup-failure) in
+            in-use) mv volume-cleanup-consumer records/survivor.json ;;
+            replacement)
+              name=$(cat volume-cleanup-name)
+              sed 's/"com.docker.compose.project":"mountcheck"/"com.docker.compose.project":"other"/' \
+                "volumes/$name.json" > volume-cleanup-replacement
+              mv volume-cleanup-replacement "volumes/$name.json"
+              ;;
+          esac
+          touch volume-cleanup-ready
         fi
         ;;
       network) [ "$2" = list ]; printf '[]\n' ;;
@@ -1744,6 +1798,10 @@ private struct MountFixture {
             printf '%s\n' "$staged" > staged-path
           fi
           printf '{"id":"cleanup","configuration":{"labels":{"com.docker.compose.project":"mountcheck","com.docker.compose.service":"data","com.docker.compose.oneoff":"True","com.docker.compose.config-hash":"fixture","com.docker.compose.run-id":"%s","fixture.owner":"original"}%s},"status":{"state":"stopped"}}\n' "$run_id" "$mount" > records/cleanup.json
+          if [ -f volume-cleanup-failure ]; then
+            printf '%s\n' "$volume" > volume-cleanup-name
+            printf '{"id":"survivor","configuration":{"labels":{}%s},"status":{"state":"stopped"}}\n' "$mount" > volume-cleanup-consumer
+          fi
           touch pending-removal
           printf 'guest output\n'
           if [ "$1" = 143 ]; then kill -TERM "$$"; fi
