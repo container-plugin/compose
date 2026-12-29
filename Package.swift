@@ -13,6 +13,7 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
     .package(url: "https://github.com/jpsim/Yams.git", from: "6.2.2"),
     .package(url: "https://github.com/ajevans99/swift-json-schema.git", exact: "0.15.0"),
+    .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
   ],
   targets: [
     .target(name: "CommandProcess"),
@@ -43,6 +44,8 @@ let package = Package(
       dependencies: ["CommandProcess", .product(name: "Yams", package: "Yams")],
       path: "Sources/ComposeCompare"
     ),
-    .testTarget(name: "ComposeKitTests", dependencies: ["ComposeKit", "CommandProcess"]),
+    .testTarget(
+      name: "ComposeKitTests",
+      dependencies: ["ComposeKit", "CommandProcess", .product(name: "libzstd", package: "zstd")]),
   ]
 )

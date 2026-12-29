@@ -2,6 +2,7 @@ import ContainerizationArchive
 import ContainerizationOCI
 import Foundation
 import Testing
+import libzstd
 
 @testable import ComposeKit
 
@@ -390,7 +391,8 @@ private struct ImageMountFixture {
     withLink: Bool = false
   ) throws -> OCIBlob {
     let url = directory.appendingPathComponent(name)
-    let writer = try ArchiveWriter(format: .pax, filter: filter, file: url)
+    let writer = try ArchiveWriter(
+      format: .pax, filter: filter == .zstd ? .none : filter, file: url)
     for (path, value) in contents {
       try Self.append(path, data: value.map { Data($0.utf8) }, to: writer)
     }
@@ -415,7 +417,21 @@ private struct ImageMountFixture {
       try writer.writeEntry(entry: alias, data: nil)
     }
     try writer.finishEncoding()
-    return OCIBlob(try Data(contentsOf: url), type: mediaType)
+    let bytes = try Data(contentsOf: url)
+    return OCIBlob(filter == .zstd ? try zstd(bytes) : bytes, type: mediaType)
+  }
+
+  private func zstd(_ input: Data) throws -> Data {
+    var compressed = Data(count: ZSTD_compressBound(input.count))
+    let size = compressed.withUnsafeMutableBytes { destination in
+      input.withUnsafeBytes { source in
+        ZSTD_compress(
+          destination.baseAddress, destination.count, source.baseAddress, source.count, 1)
+      }
+    }
+    try #require(ZSTD_isError(size) == 0)
+    compressed.count = size
+    return compressed
   }
 
   private static func append(_ path: String, data: Data?, to writer: ArchiveWriter) throws {
