@@ -74,8 +74,7 @@ struct OCIProject {
       guard seen.insert(descriptor.digest).inserted, seen.count <= 16 else {
         throw ComposeError("Compose OCI index is nested too deeply")
       }
-      let index = try JSONDecoder().decode(
-        ContainerizationOCI.Index.self, from: await registry.fetch(descriptor))
+      let index = try await readDocument(ContainerizationOCI.Index.self, descriptor, from: registry)
       guard index.schemaVersion == 2 else { throw ComposeError("invalid OCI image index") }
       var matches = index.manifests.filter { $0.artifactType == ComposeMedia.project }
       if let subject = index.subject,
@@ -91,7 +90,7 @@ struct OCIProject {
     guard descriptor.mediaType == MediaTypes.imageManifest else {
       throw ComposeError("expected a Compose OCI image manifest")
     }
-    let manifest = try JSONDecoder().decode(Manifest.self, from: await registry.fetch(descriptor))
+    let manifest = try await readDocument(Manifest.self, descriptor, from: registry)
     guard manifest.schemaVersion == 2,
       manifest.artifactType == ComposeMedia.project
         || (manifest.artifactType == nil && manifest.config.mediaType == ComposeMedia.legacyConfig)
@@ -154,6 +153,31 @@ struct OCIProject {
       ).install()
     }
     return directory.appendingPathComponent("compose.yaml")
+  }
+
+  private static func readDocument<Content: Decodable>(
+    _ type: Content.Type, _ descriptor: Descriptor, from registry: OCIRegistry
+  ) async throws -> Content {
+    let document = try JSONDecoder().decode(
+      Document<Content>.self, from: await registry.fetch(descriptor))
+    if let mediaType = document.mediaType, mediaType != descriptor.mediaType {
+      throw ComposeError("unexpected OCI media type \(mediaType); expected \(descriptor.mediaType)")
+    }
+    return document.content
+  }
+
+  private struct Document<Content: Decodable>: Decodable {
+    let mediaType: String?
+    let content: Content
+
+    private enum CodingKeys: String, CodingKey { case mediaType }
+
+    init(from decoder: any Decoder) throws {
+      let fields = try decoder.container(keyedBy: CodingKeys.self)
+      mediaType =
+        fields.contains(.mediaType) ? try fields.decode(String.self, forKey: .mediaType) : nil
+      content = try Content(from: decoder)
+    }
   }
 
   private static func scoped(
