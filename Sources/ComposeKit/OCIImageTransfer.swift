@@ -167,6 +167,11 @@ struct OCIImageTransfer {
       guard depth > 0, tag.isEmpty else {
         throw ComposeError("expected an OCI image manifest or index")
       }
+      if descriptor.mediaType.hasPrefix("application/vnd.oci.image.layer.nondistributable.")
+        || descriptor.mediaType.hasPrefix("application/vnd.docker.image.rootfs.foreign.")
+      {
+        return
+      }
       try await source.sendLayer(descriptor, to: destination)
       if let progress {
         let id = String(descriptor.digest.dropFirst("sha256:".count).prefix(12))

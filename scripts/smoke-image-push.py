@@ -154,6 +154,7 @@ class Case:
     head_only: bool = False
     token_not_found: bool = False
     no_uploads: bool = False
+    skipped_layers: tuple = ()
 
 
 def cases(graph):
@@ -186,6 +187,7 @@ def cases(graph):
         Case("missing-attestation", graph.prior, missing=(graph.attestation_layer,), success=False),
         Case("single-platform", graph.arm, local_root=graph.indirect),
         *media_type_cases(graph),
+        *nondistributable_cases(graph),
         *repeated_descriptor_cases(graph),
     )
 
@@ -239,6 +241,29 @@ def media_type_cases(graph):
     )
 
 
+def nondistributable_cases(graph):
+    url = "https://example.invalid/layer.tar"
+    platform = graph.arm["platform"]
+    tar = graph.arm_layer
+    compressed = gzip.compress(graph.data(tar), mtime=0)
+    settings = (
+        ("nondistributable-external", "application/vnd.oci.image.layer.nondistributable.v1.tar",
+         graph.data(tar), True, True),
+        ("nondistributable-missing", "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip",
+         compressed, False, True),
+        ("docker-foreign-external", "application/vnd.docker.image.rootfs.foreign.diff.tar.gzip",
+         compressed, True, True),
+        ("ordinary-layer-with-url", LAYER, graph.data(tar), True, False),
+    )
+    for name, media_type, data, has_url, skip in settings:
+        layer = graph.add(media_type, data)
+        if has_url:
+            layer["urls"] = [url]
+        root = graph.index([graph.manifest(platform, layer, [tar["digest"]])])
+        yield Case(name, root if has_url else graph.prior, local_root=root, success=has_url,
+                   skipped_layers=(layer["digest"],) if skip else ())
+
+
 class PushHandler(transport["Handler"]):
     def read_resource(self):
         if self.path.startswith("/token?"):
@@ -276,6 +301,8 @@ class PushHandler(transport["Handler"]):
                 _, saved = self.server.manifests.get(ref, (None, None))
             else:
                 saved = self.server.blobs.get(ref)
+            if saved is None and descriptor.get("urls") and ref[1] in self.server.case.skipped_layers:
+                continue
             if saved is None or len(saved) != descriptor["size"]:
                 return self.respond(400)
         if reference == TAG and self.inject(("tag", key, 400)):
@@ -396,10 +423,13 @@ class RegistryReader:
         finally:
             connection.close()
 
-    def verify(self, graph, root):
+    def verify(self, graph, root, skipped_layers=()):
         for descriptor, ref in [(root, TAG), *((desc, desc["digest"]) for desc in graph.closure(root))]:
             path = f"{endpoint(descriptor)}/{ref}"
             status, headers, data = self.request("GET", path)
+            if descriptor["digest"] in skipped_layers:
+                require(status == 404, f"unexpected upload of layer {descriptor['digest']}")
+                continue
             require(status == 200, f"GET {path} returned HTTP {status}")
             require(headers.get("Docker-Content-Digest") == descriptor["digest"] and data == graph.data(descriptor),
                     f"GET {path} expected {descriptor['digest']}, got {digest(data)}")
@@ -705,7 +735,10 @@ def exercise(binary, workspace, tls, ca, graph, case):
             require(registry.tag_writes == writes, f"tag writes {registry.tag_writes}, expected {writes}")
             attempts = [case.reject[1]] if case.reject and case.reject[0] == "tag" else writes
             require(registry.tag_attempts == attempts, f"tag PUTs {registry.tag_attempts}, expected {attempts}")
-            client.verify(graph, case.expected)
+            for layer in case.skipped_layers:
+                require((REPOSITORY, layer) not in registry.blobs,
+                        f"Compose uploaded nondistributable layer {layer}")
+            client.verify(graph, case.expected, case.skipped_layers)
         except AssertionError as error:
             raise AssertionError(f"{error}\nCompose exit {code}; output: {output.strip()}") from error
 
