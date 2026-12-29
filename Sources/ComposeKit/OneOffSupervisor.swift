@@ -156,13 +156,23 @@ extension Engine {
     if case .initStep(let confirmed) = owner { published = confirmed }
     let deadline = DispatchTime.now() + .seconds(5)
     let poll = DispatchSemaphore(value: 0)
+    var inventoryError: (any Error)?
     while .now() < deadline {
+      let current: ContainerRecord?
       do {
-        let current = try cli.supervisionInventory {
+        current = try cli.supervisionInventory {
           guard .now() < deadline else {
             throw ComposeError("timed out waiting for container inventory")
           }
         }.first { $0.id == id }
+        inventoryError = nil
+      } catch {
+        if .now() >= deadline { break }
+        inventoryError = error
+        _ = poll.wait(timeout: min(deadline, .now() + .milliseconds(100)))
+        continue
+      }
+      do {
         let owned =
           current?.project == project.name && current?.service == service
           && current?.oneOff == true && current?.labels[Label.runID] == runID
@@ -197,7 +207,11 @@ extension Engine {
       }
       _ = poll.wait(timeout: min(deadline, .now() + .milliseconds(100)))
     }
-    warn("timed out confirming automatic removal of container \(id)")
+    if let inventoryError {
+      warn("cannot check automatic removal of container \(id): \(inventoryError)")
+    } else {
+      warn("timed out confirming automatic removal of container \(id)")
+    }
     return false
   }
 
