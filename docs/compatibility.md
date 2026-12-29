@@ -1490,7 +1490,9 @@ container compose --parallel 2 push web worker
 
 Compose transfers the full image index by digest, including nested indexes, manifests, and their blobs.
 Compose can fetch a missing manifest by digest from the destination repository and reuse blobs already in that repository.
-If a required manifest or blob is missing from both the local store and the destination repository, the push fails before changing the tag.
+If a required manifest or distributable blob is missing from both the local store and the destination repository, the push fails before changing the tag.
+Compose preserves OCI nondistributable and Docker foreign layer descriptors and their download URLs without uploading the layer bytes.
+If the registry requires a missing layer, the push fails and preserves the previous tag.
 `push --ignore-missing` skips a tag only when the Apple image store confirms that the tag is absent.
 An unreadable local image or an inconsistent store listing still fails the push.
 With `--parallel 1`, Compose pushes the primary tag before it reports a missing additional tag.
