@@ -121,6 +121,27 @@ struct ImageMountCLITests {
     #expect(try String(contentsOf: fixture.stagedMount(), encoding: .utf8) == "final")
   }
 
+  @Test(arguments: [false, true])
+  func mountsNondistributableLayers(export: Bool) throws {
+    let fixture = try ImageMountFixture()
+    defer { fixture.remove() }
+    try fixture.archive(nondistributable: true)
+    if export {
+      try FileManager.default.removeItem(at: fixture.cachedManifest())
+    } else {
+      try FileManager.default.removeItem(at: fixture.directory.appendingPathComponent("image.tar"))
+    }
+    let result = try fixture.invoke("assets", ["up", "--no-start", "--pull", "never"])
+    try #require(result.status == 0, Comment(rawValue: result.error))
+    let stage = try fixture.stagedMount()
+    #expect(
+      try String(contentsOf: stage.appendingPathComponent("release"), encoding: .utf8) == "final")
+    #expect(
+      try String(contentsOf: stage.appendingPathComponent("alias"), encoding: .utf8)
+        == "linked from outside selection")
+    #expect(!FileManager.default.fileExists(atPath: stage.appendingPathComponent("removed").path))
+  }
+
   @Test func upRefreshesAnImageMountAfterPullingItsTag() throws {
     let fixture = try ImageMountFixture()
     defer { fixture.remove() }
@@ -312,17 +333,24 @@ private struct ImageMountFixture {
       .appendingPathComponent(hash.encoded)
   }
 
-  func archive(release: String = "final", revision: String = "source", nextPull: Bool = false)
-    throws
-  {
+  func archive(
+    release: String = "final", revision: String = "source", nextPull: Bool = false,
+    nondistributable: Bool = false
+  ) throws {
     let base = try layer(
       "base.tar",
       [
         ("assets", nil), ("assets/removed", "lower"), ("ignored", "outside selection"),
         ("original", "linked from outside selection"),
-      ])
+      ],
+      mediaType: nondistributable
+        ? "application/vnd.oci.image.layer.nondistributable.v1.tar" : MediaTypes.imageLayer)
     let upper = try layer(
-      "upper.tar", [("assets/.wh.removed", ""), ("assets/release", release)], withLink: true)
+      "upper.tar", [("assets/.wh.removed", ""), ("assets/release", release)],
+      mediaType: nondistributable
+        ? "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip" : MediaTypes.imageLayer,
+      filter: nondistributable ? .gzip : .none,
+      withLink: true)
     let configuration = OCIBlob(
       Data(#"{"config":{"Volumes":{"/data":{}}}}"#.utf8), type: MediaTypes.imageConfig)
     let manifest = try OCIBlob(
@@ -349,10 +377,11 @@ private struct ImageMountFixture {
   }
 
   private func layer(
-    _ name: String, _ contents: [(String, String?)], withLink: Bool = false
+    _ name: String, _ contents: [(String, String?)], mediaType: String, filter: Filter = .none,
+    withLink: Bool = false
   ) throws -> OCIBlob {
     let url = directory.appendingPathComponent(name)
-    let writer = try ArchiveWriter(format: .pax, filter: .none, file: url)
+    let writer = try ArchiveWriter(format: .pax, filter: filter, file: url)
     for (path, value) in contents {
       try Self.append(path, data: value.map { Data($0.utf8) }, to: writer)
     }
@@ -377,7 +406,7 @@ private struct ImageMountFixture {
       try writer.writeEntry(entry: alias, data: nil)
     }
     try writer.finishEncoding()
-    return OCIBlob(try Data(contentsOf: url), type: MediaTypes.imageLayer)
+    return OCIBlob(try Data(contentsOf: url), type: mediaType)
   }
 
   private static func append(_ path: String, data: Data?, to writer: ArchiveWriter) throws {
