@@ -4,6 +4,31 @@ import Testing
 @testable import ComposeKit
 
 struct ConfigConformanceTests {
+  @Test(arguments: ["{}", "# no model", "version: '3'"])
+  func configRejectsAnEmptyRoot(_ source: String) throws {
+    let fixture = try EnvironmentControlsFixture()
+    defer { fixture.remove() }
+    try fixture.write("compose.yaml", source)
+    #expect(try fixture.invoke(["config", "--quiet"]).status != 0)
+  }
+
+  @Test func configChecksEmptinessAfterMerging() throws {
+    let fixture = try EnvironmentControlsFixture()
+    defer { fixture.remove() }
+    try fixture.write("compose.yaml", "services: {app: {image: alpine}}")
+    try fixture.write("compose.override.yaml", "services: !reset {}")
+    #expect(try fixture.invoke(["config", "--quiet"]).status != 0)
+
+    try fixture.write("compose.override.yaml", "# empty override")
+    try fixture.write("empty.yaml", "# empty include")
+    try fixture.write("compose.yaml", "include: [empty.yaml]\nservices: {app: {image: alpine}}")
+    let model = try Value.parseJSON(fixture.succeed(["config", "--format", "json"]))
+    #expect(model["services"]["app"]["image"] == "alpine")
+
+    try fixture.write("compose.yaml", "services: {}")
+    #expect(try fixture.invoke(["config", "--quiet"]).status == 0)
+  }
+
   @Test func typedConfigWarnsAboutSwarmResourceFieldsAndKeepsTheirValues() throws {
     let fixture = try EnvironmentControlsFixture()
     defer { fixture.remove() }
