@@ -8,7 +8,10 @@ private final class ComposeTestBundle: NSObject {}
 func startUnrelatedFixtureProcess() throws -> ProcessGroup {
   let command = Process()
   command.executableURL = URL(fileURLWithPath: "/usr/bin/perl")
-  command.arguments = ["-e", "select undef, undef, undef, 120"]
+  command.arguments = [
+    "-e", "select undef, undef, undef, 1 while getppid() == $ARGV[0]",
+    String(ProcessInfo.processInfo.processIdentifier),
+  ]
   return try ProcessGroup(command, output: .nullDevice, errors: .nullDevice)
 }
 
