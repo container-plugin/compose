@@ -3,6 +3,7 @@
 
 import argparse
 from dataclasses import dataclass
+import gzip
 import hashlib
 from http.client import HTTPSConnection
 import io
@@ -22,6 +23,8 @@ from time import monotonic
 
 transport = runpy.run_path(str(Path(__file__).with_name("smoke-oci-transport.py")))
 INDEX, MANIFEST = transport["INDEX"], transport["MANIFEST"]
+DOCKER_INDEX = transport["DOCKER_MANIFEST_LIST"]
+DOCKER_MANIFEST = "application/vnd.docker.distribution.manifest.v2+json"
 digest = transport["digest"]
 serving = transport["serving"]
 
@@ -32,7 +35,9 @@ APPLE_PIN = "762220b3d13518565d5388996175ecc41b05d2f7"
 TAG = "latest"
 REPOSITORY = "partial-index"
 API = f"/v2/{REPOSITORY}/"
-IMAGE_TYPES = (INDEX, MANIFEST)
+INDEX_TYPES = (INDEX, DOCKER_INDEX)
+MANIFEST_TYPES = (MANIFEST, DOCKER_MANIFEST)
+IMAGE_TYPES = (*INDEX_TYPES, *MANIFEST_TYPES)
 PARALLEL_CASE = "parallel-refill"
 MISSING_ALIAS_CASE = "missing-alias-serial"
 BUILD_PUSH_CASE = "build-push"
@@ -49,7 +54,7 @@ def encode(document):
 
 
 def children(document, media_type):
-    return document["manifests"] if media_type == INDEX else [document["config"], *document["layers"]]
+    return document["manifests"] if media_type in INDEX_TYPES else [document["config"], *document["layers"]]
 
 
 def endpoint(descriptor):
@@ -148,6 +153,7 @@ class Case:
     insecure_option: bool = False
     head_only: bool = False
     token_not_found: bool = False
+    no_uploads: bool = False
 
 
 def cases(graph):
@@ -179,6 +185,40 @@ def cases(graph):
         Case("complete-equal", graph.root, initial_tag=graph.root),
         Case("missing-attestation", graph.prior, missing=(graph.attestation_layer,), success=False),
         Case("single-platform", graph.arm, local_root=graph.indirect),
+        *media_type_cases(graph),
+    )
+
+
+def media_type_cases(graph):
+    def with_declaration(descriptor, declaration):
+        document = json.loads(graph.data(descriptor))
+        document.pop("mediaType")
+        return {**descriptor, **graph.add(descriptor["mediaType"], {**document, **declaration})}
+
+    omitted_manifest = with_declaration(graph.arm, {})
+    omitted_root = with_declaration(graph.index([omitted_manifest]), {})
+    docker_config = graph.add("application/vnd.docker.container.image.v1+json", graph.data(graph.arm_config))
+    docker_layer = graph.add("application/vnd.docker.image.rootfs.diff.tar.gzip",
+                             gzip.compress(graph.data(graph.arm_layer), mtime=0))
+    docker_manifest = graph.add(DOCKER_MANIFEST, {
+        "schemaVersion": 2, "mediaType": DOCKER_MANIFEST, "config": docker_config,
+        "layers": [docker_layer],
+    }) | {"platform": graph.arm["platform"]}
+    docker_root = graph.add(DOCKER_INDEX, {
+        "schemaVersion": 2, "mediaType": DOCKER_INDEX, "manifests": [docker_manifest],
+    })
+
+    invalid_roots = {
+        "wrong-index-media-type": with_declaration(graph.root, {"mediaType": MANIFEST}),
+        "wrong-manifest-media-type": graph.index([with_declaration(graph.arm, {"mediaType": INDEX})]),
+        "empty-media-type": with_declaration(graph.root, {"mediaType": ""}),
+        "null-media-type": graph.index([with_declaration(graph.arm, {"mediaType": None})]),
+    }
+    return (
+        *(Case(name, graph.prior, local_root=root, success=False, no_uploads=True)
+          for name, root in invalid_roots.items()),
+        Case("omitted-media-type", omitted_root, local_root=omitted_root),
+        Case("docker-media-types", docker_root, local_root=docker_root),
     )
 
 
@@ -211,7 +251,7 @@ class PushHandler(transport["Handler"]):
         if media_type not in IMAGE_TYPES:
             return self.respond(415)
         document = json.loads(content)
-        if document.get("schemaVersion") != 2 or document.get("mediaType") != media_type:
+        if document.get("schemaVersion") != 2 or document.get("mediaType", media_type) != media_type:
             return self.respond(400)
         for descriptor in children(document, media_type):
             ref = (repository, descriptor["digest"])
@@ -464,7 +504,7 @@ def setup_case(workspace, graph, case, host, ca, targets=None):
         # Apple variants can describe an image even when its layers are missing.
         variants = []
         for descriptor in graph.closure(root):
-            if descriptor["mediaType"] != MANIFEST:
+            if descriptor["mediaType"] not in MANIFEST_TYPES:
                 continue
             config, layer = graph.deps(descriptor)
             if not {descriptor["digest"], config["digest"]} & missing:
@@ -629,6 +669,10 @@ def exercise(binary, workspace, tls, ca, graph, case):
             if case.success or case.reject:
                 require(any(authorized for _, _, authorized in registry.auth_requests[start:]),
                         "Compose did not authenticate to the fixture registry")
+            if case.no_uploads:
+                upload = next(((method, path) for method, path, _ in registry.auth_requests[start:]
+                               if method not in ("GET", "HEAD")), None)
+                require(upload is None, f"Compose attempted a registry write for an invalid image: {upload}")
             if case.json_progress:
                 try:
                     events = [json.loads(line) for line in output.splitlines()]

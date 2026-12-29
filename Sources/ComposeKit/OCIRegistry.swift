@@ -193,7 +193,8 @@ struct OCIRegistry: Sendable {
       guard existing.mediaType == MediaTypes.index else {
         throw ComposeError("refusing to replace a non-index referrers tag \(tag)")
       }
-      list = try JSONDecoder().decode(ReferrersIndex.self, from: await fetch(existing)).index
+      list = try OCIDocument<ContainerizationOCI.Index>.decode(
+        await fetch(existing), matching: existing.mediaType)
       guard Self.isReferrersList(list) else {
         throw ComposeError("invalid OCI referrers list at \(tag)")
       }
@@ -212,18 +213,24 @@ struct OCIRegistry: Sendable {
   }
 }
 
-private struct ReferrersIndex: Decodable {
-  let index: ContainerizationOCI.Index
+struct OCIDocument<Content: Decodable>: Decodable {
+  private let mediaType: String?
+  private let content: Content
 
   private enum CodingKeys: String, CodingKey { case mediaType }
 
   init(from decoder: any Decoder) throws {
     let fields = try decoder.container(keyedBy: CodingKeys.self)
-    if fields.contains(.mediaType),
-      try fields.decode(String.self, forKey: .mediaType) != MediaTypes.index
-    {
-      throw ComposeError("invalid OCI referrers index media type")
+    mediaType =
+      fields.contains(.mediaType) ? try fields.decode(String.self, forKey: .mediaType) : nil
+    content = try Content(from: decoder)
+  }
+
+  static func decode(_ data: Data, matching expectedMediaType: String) throws -> Content {
+    let document = try JSONDecoder().decode(Self.self, from: data)
+    if let mediaType = document.mediaType, mediaType != expectedMediaType {
+      throw ComposeError("unexpected OCI media type \(mediaType); expected \(expectedMediaType)")
     }
-    index = try ContainerizationOCI.Index(from: decoder)
+    return document.content
   }
 }
