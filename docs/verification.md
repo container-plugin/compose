@@ -282,6 +282,10 @@ The run recorded zero unexplained differences, one-sided rejections, or comparat
 The separate local suite had 24 matches and 19 shared rejections in each format.
 See the [package verification checkpoint](https://github.com/container-plugin/compose/issues/4#issuecomment-8141266050) for the recorded run and the [compatibility milestone](https://github.com/container-plugin/compose/milestone/2) for open runtime issues.
 
+The hosted `make compare-pinned` run at `d262eef` also included 86 local fixture outcomes.
+It completed 27,984 comparisons with 18,749 matches, 8,622 shared rejections, and 586 cases without a build plan.
+It recorded the same 27 documented differences and zero unexplained differences, one-sided rejections, or comparator errors. [Hosted comparison log](https://github.com/container-plugin/compose/actions/runs/52438570352/job/162229485041)
+
 ## Check registry transport without a guest
 
 Run `make smoke-oci-transport` with Python 3, the Docker CLI, and Docker Compose installed.
