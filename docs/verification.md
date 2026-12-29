@@ -5,6 +5,20 @@ Start with the Swift and packaging tests.
 The Docker comparisons need the Docker CLI. The unpinned targets use its installed Compose plugin.
 Start Apple Container for the native tests and checks that dispatch the installed plugin through `container compose`.
 
+## Pull request and full verification
+
+GitHub Actions checks the test merge commit for each pull request. Changes limited to `README.md`, `CONTRIBUTING.md`, and Markdown under `docs/` run the Git whitespace check on Linux. Changes limited to Swift tests and prose also run Swift lint, the serial test suite, and process cleanup checks on macOS. All other changes run those macOS checks, validate the release archive, and exercise the packaged plugin against the HTTPS registry fixture.
+
+The workflow keeps the newest run for each pull request. Pushes to `main` and manually dispatched runs complete independently.
+
+To run the pinned Compose comparison, select **Run workflow** for **CI** in GitHub Actions. The run checks the release package and uses the three source revisions recorded in the comparator. The comparison prints the reference CLI version, fixture revisions, and counts for each mode. Run `make compare-pinned` for the same comparison locally.
+
+### Verify the Apple guest
+
+For a runtime change, install the tested package on a disposable Apple silicon Mac with Apple Container and run the relevant [native checks](#exercise-apple-container). Record the client and server versions, the package revision, and the fixture result in the pull request. Check both the observable guest behavior and the final inventory.
+
+For builder changes, run the named [Buildx check](#exercise-apple-container) with its disposable backend. The hosted macOS CI runner lacks the nested virtualization required to start an Apple Container guest. Use the native smoke commands on the dedicated Mac for guest exit status, filesystem, and connectivity evidence.
+
 ## Swift and packaging
 
 Install the [build tools](installation.md#build-and-install), Python 3 and ShellCheck, then run the following commands.
