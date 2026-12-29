@@ -149,6 +149,7 @@ The following options control image references.
 - `--app` resolves the digests first, publishes the project tag, copies those same image digests, and publishes an application index referring to the Compose manifest. Registries without a referrers API use a digest-derived tag.
 
 For a nested image index, `--app` preserves child manifests and layers by digest.
+When appending to a digest-derived referrers index, Compose preserves existing descriptors, including their embedded OCI data.
 If copying an application image or publishing the application index fails, the command fails and the Compose project tag remains in the registry.
 
 Review source files, inherited definitions and inline config content before publication.
@@ -1504,7 +1505,8 @@ The plugin applies `--tail` before filtering by time.
 A negative or nonnumeric tail count selects the full history.
 `logs --follow` tracks retries, manual restarts, replacements, and new replicas of the selected services.
 For a stopped Compose replica, `logs --follow` reads available history and waits for the next start or removal.
-For a start outside Compose, it follows the native stream for that start until the replica stops or changes.
+For a start outside Compose, it follows the native stream until that instance stops or changes.
+When inventory shows a same-name replacement, Compose can read its retained output and follow its live stream if it is still running.
 Without `--index`, an empty initial selection returns immediately.
 Use `--index` with one service to follow only that replica.
 Press Ctrl+C to end the follower.

@@ -81,6 +81,7 @@ The timeout test checks that the guest keeps running.
 The native output tests cover `attach`, plain `logs`, `logs --follow`, and follow with a time limit.
 They verify that child and grandchild processes exit, the loopback port becomes available, and an unrelated helper survives.
 The tests exercise each command on success, nonzero exit, SIGINT, and SIGTERM.
+The native follow tests also cover a same-name replacement that has already exited, a replacement that never started, and handoff between running instances. The handoff checks that both reader process trees exit on normal stop or SIGINT.
 The same checks cover SIGINT and SIGTERM during the first inventory read for `wait --down-project` and `attach`.
 Both commands leave the project intact when interrupted at that point.
 The `run --rm` and `pre_start` cases also check removal of the temporary guest and its staged files.
@@ -300,6 +301,7 @@ No Docker daemon, Apple guest, or real registry credentials are required.
 
 The make target runs the HTTP checks and the isolated HTTPS checks as separate invocations.
 The HTTPS fixture supplies registry credentials through the environment and checks that an unrelated CA fails before credentials reach the registry.
+The fallback index cases check malformed media types, duplicate detection, and preservation of existing descriptors with embedded OCI data.
 The fixture leaves Keychain login and credentials for external registries untested.
 
 Run `make smoke-image-push` to check service image pushes separately.
