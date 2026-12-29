@@ -121,11 +121,21 @@ struct ImageMountCLITests {
     #expect(try String(contentsOf: fixture.stagedMount(), encoding: .utf8) == "final")
   }
 
-  @Test(arguments: [false, true])
-  func mountsNondistributableLayers(export: Bool) throws {
+  @Test(
+    arguments: [false, true],
+    [
+      ("application/vnd.oci.image.layer.nondistributable.v1.tar+gzip", Filter.gzip),
+      ("application/vnd.oci.image.layer.nondistributable.v1.tar+zstd", Filter.zstd),
+      ("application/vnd.docker.image.rootfs.foreign.diff.tar", Filter.none),
+      ("application/vnd.docker.image.rootfs.foreign.diff.tar.gzip", Filter.gzip),
+    ]
+  )
+  func mountsRestrictedLayers(export: Bool, upperLayer: (mediaType: String, filter: Filter))
+    throws
+  {
     let fixture = try ImageMountFixture()
     defer { fixture.remove() }
-    try fixture.archive(nondistributable: true)
+    try fixture.archive(restrictedUpperLayer: upperLayer)
     if export {
       try FileManager.default.removeItem(at: fixture.cachedManifest())
     } else {
@@ -335,7 +345,7 @@ private struct ImageMountFixture {
 
   func archive(
     release: String = "final", revision: String = "source", nextPull: Bool = false,
-    nondistributable: Bool = false
+    restrictedUpperLayer: (mediaType: String, filter: Filter)? = nil
   ) throws {
     let base = try layer(
       "base.tar",
@@ -343,13 +353,12 @@ private struct ImageMountFixture {
         ("assets", nil), ("assets/removed", "lower"), ("ignored", "outside selection"),
         ("original", "linked from outside selection"),
       ],
-      mediaType: nondistributable
+      mediaType: restrictedUpperLayer != nil
         ? "application/vnd.oci.image.layer.nondistributable.v1.tar" : MediaTypes.imageLayer)
     let upper = try layer(
       "upper.tar", [("assets/.wh.removed", ""), ("assets/release", release)],
-      mediaType: nondistributable
-        ? "application/vnd.oci.image.layer.nondistributable.v1.tar+gzip" : MediaTypes.imageLayer,
-      filter: nondistributable ? .gzip : .none,
+      mediaType: restrictedUpperLayer?.mediaType ?? MediaTypes.imageLayer,
+      filter: restrictedUpperLayer?.filter ?? .none,
       withLink: true)
     let configuration = OCIBlob(
       Data(#"{"config":{"Volumes":{"/data":{}}}}"#.utf8), type: MediaTypes.imageConfig)

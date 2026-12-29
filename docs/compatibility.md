@@ -1306,6 +1306,8 @@ Compose rejects absolute symlinks in that path and follows at most 40 links.
 Links inside the selected directory remain links in the guest.
 A hard link can refer to content outside the selected directory within the same image.
 The plugin reads the image without starting it and removes staged files with the container.
+Image mounts support OCI tar, gzip, and zstd layers, including the nondistributable variants.
+They also support Docker foreign tar and gzip layers available in the local image.
 Apple file sharing determines ownership and permissions.
 The plugin stages a separate copy when a consumer inherits an image mount.
 Detached `run --rm` removes the staged files after the guest exits.
