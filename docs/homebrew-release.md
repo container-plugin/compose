@@ -5,7 +5,7 @@ Apply OCI Image, Distribution, and Runtime requirements first. Check Docker CLI 
 
 ## Build and notarize the ZIP
 
-Use an arm64 Mac with macOS 26 or later and the [source build toolchain](installation.md#build-and-install). Build a clean release commit after [#64](https://github.com/container-plugin/compose/issues/64) records the approved project license. Record the commit, Swift version, and results from [full verification](verification.md#pull-request-and-full-verification). Run this block from the repository root in a shell that stops on unexpected failures.
+Use an arm64 Mac with macOS 26 or later and the [source build toolchain](installation.md#build-and-install). Build a clean release commit after [#64](https://github.com/container-plugin/compose/issues/64) records the approved project license. Record the commit, Swift version, and results from the [repository verification guide](verification.md), including Swift and packaging tests, the pinned Compose comparison, and the installed Apple guest checks. Run this block from the repository root in a shell that stops on unexpected failures.
 
 ```sh
 test -s LICENSE
