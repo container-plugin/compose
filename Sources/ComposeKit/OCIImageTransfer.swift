@@ -99,7 +99,7 @@ struct OCIImageTransfer {
   let destination: OCIRegistry
   private let progress: AppleCLI?
   private let parent: String?
-  private var copied = Set<String>()
+  private var copied: [String: (size: Int64, mediaTypes: Set<String>)] = [:]
 
   init(to destination: OCIRegistry, progress: AppleCLI? = nil, parent: String? = nil) {
     self.destination = destination
@@ -112,7 +112,12 @@ struct OCIImageTransfer {
   ) async throws {
     try Task.checkCancellation()
     guard depth <= 16 else { throw ComposeError("image index is nested too deeply") }
-    guard copied.insert(descriptor.digest).inserted || !tag.isEmpty else { return }
+    if let size = copied[descriptor.digest]?.size, size != descriptor.size {
+      throw ComposeError("conflicting OCI descriptor sizes for \(descriptor.digest)")
+    }
+    let newMediaType = copied[descriptor.digest, default: (descriptor.size, [])]
+      .mediaTypes.insert(descriptor.mediaType).inserted
+    guard newMediaType || !tag.isEmpty else { return }
     let children: [Descriptor]
     let data: Data
     switch descriptor.mediaType {
