@@ -545,8 +545,10 @@ struct SharedVolumesCLITests {
     #expect(source.resolvingSymlinksInPath().path == out.resolvingSymlinksInPath().path)
   }
 
-  @Test(arguments: [0, 23])
-  func removesAnonymousRunVolumeAfterAppleFinishesAutomaticRemoval(_ code: Int) throws {
+  @Test(arguments: [0, 23], [false, true])
+  func removesAnonymousRunVolumeAfterAppleFinishesAutomaticRemoval(
+    _ code: Int, intermittentInventory: Bool
+  ) throws {
     let fixture = try MountFixture(
       """
       services:
@@ -556,10 +558,13 @@ struct SharedVolumesCLITests {
           volumes: [/scratch]
       """)
     defer { fixture.remove() }
+    let inventoryFailure = fixture.directory.appendingPathComponent("fail-removal-inventory")
+    if intermittentInventory { try Data().write(to: inventoryFailure) }
     let result = try fixture.invoke([
       "run", "--rm", "-T", "--name", "cleanup", "data", String(code),
     ])
     #expect(result.status == code, Comment(rawValue: result.error))
+    #expect(!FileManager.default.fileExists(atPath: inventoryFailure.path))
     #expect(try fixture.volumes().isEmpty, Comment(rawValue: result.error))
     let actions = try fixture.actions()
     #expect(actions.count == 2)
@@ -1634,6 +1639,11 @@ private struct MountFixture {
     }
     case "$1" in
       list)
+        if [ -f pending-removal ] && [ -f fail-removal-inventory ]; then
+          rm fail-removal-inventory
+          printf 'fixture inventory temporarily unavailable\n' >&2
+          exit 97
+        fi
         if [ -f pending-removal ] && [ -f staged-path ]; then
           [ -f "$(cat staged-path)" ] || exit 98
         fi
