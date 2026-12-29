@@ -21,7 +21,7 @@ container compose version
 ```
 
 Expect `Apple Container Compose version 0.1.0`.
-For a custom prefix, offline configuration checks, or removal, see [Install and update the plugin](docs/installation.md).
+For a custom prefix, offline configuration checks, a shell alias, or removal, see [Install and update the plugin](docs/installation.md).
 
 ## Run a web server and a client
 

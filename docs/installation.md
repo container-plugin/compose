@@ -46,6 +46,22 @@ To replace an existing plugin, the installer requires a regular `.owner` file co
 The installer keeps the current plugin if a required resource is missing or a staged resource is a symbolic link.
 Run the same install command to upgrade.
 
+## Use the Docker spelling in an interactive shell
+
+After verifying plugin discovery, define the alias in your current interactive shell.
+
+```sh
+alias docker=container
+docker compose version --short
+printf '%s\n' 'services: {web: {image: alpine:3.22}}' | docker compose -p example -f - config --services
+```
+
+The commands print the plugin version and `web`.
+The alias applies to commands that your shell expands after you define it.
+Use `container compose` explicitly in scripts and tools that launch an executable by name.
+The same alias sends other `docker` subcommands to Apple Container's native CLI.
+See the [native CLI compatibility milestone](https://github.com/container-plugin/coordination/milestone/1) for differences in commands such as `ps`, `network`, and `buildx`.
+
 ## Check a Compose file offline
 
 You can run the executable directly without starting Apple Container.
