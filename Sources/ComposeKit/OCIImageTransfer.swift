@@ -96,10 +96,17 @@ enum OCIImageSource {
 }
 
 struct OCIImageTransfer {
+  private struct CopiedContent {
+    let size: Int64
+    var mediaTypes: Set<String> = []
+    var indexedTypes: Set<String> = []
+    var declaredType: String?
+  }
+
   let destination: OCIRegistry
   private let progress: AppleCLI?
   private let parent: String?
-  private var copied = Set<String>()
+  private var copied: [String: CopiedContent] = [:]
 
   init(to destination: OCIRegistry, progress: AppleCLI? = nil, parent: String? = nil) {
     self.destination = destination
@@ -108,12 +115,27 @@ struct OCIImageTransfer {
   }
 
   mutating func copy(
-    _ descriptor: Descriptor, from source: OCIImageSource, tag: String = "", depth: Int = 0
+    _ descriptor: Descriptor, from source: OCIImageSource, tag: String = "", depth: Int = 0,
+    indexed: Bool = false
   ) async throws {
     try Task.checkCancellation()
     guard depth <= 16 else { throw ComposeError("image index is nested too deeply") }
-    guard copied.insert(descriptor.digest).inserted || !tag.isEmpty else { return }
+    let digest = descriptor.digest
+    var content = copied[digest] ?? CopiedContent(size: descriptor.size)
+    guard content.size == descriptor.size else {
+      throw ComposeError("conflicting OCI descriptor sizes for \(descriptor.digest)")
+    }
+    if indexed {
+      if let declared = content.declaredType, declared != descriptor.mediaType {
+        throw ComposeError("unexpected OCI index member type \(descriptor.mediaType) for \(digest)")
+      }
+      content.indexedTypes.insert(descriptor.mediaType)
+    }
+    let newMediaType = content.mediaTypes.insert(descriptor.mediaType).inserted
+    copied[digest] = content
+    guard newMediaType || !tag.isEmpty else { return }
     let children: [Descriptor]
+    let indexChildren: Bool
     let data: Data
     switch descriptor.mediaType {
     case MediaTypes.index, MediaTypes.dockerManifestList:
@@ -121,6 +143,7 @@ struct OCIImageTransfer {
       let index = try OCIDocument<ContainerizationOCI.Index>.decode(
         data, matching: descriptor.mediaType)
       guard index.schemaVersion == 2 else { throw ComposeError("invalid image index") }
+      try recordDeclaredType(index.mediaType.isEmpty ? nil : index.mediaType, for: digest)
       if depth == 0, case .store = source,
         let indirect = index.annotations?[AnnotationKeys.containerizationIndexIndirect],
         ["true", "1"].contains(indirect.lowercased())
@@ -128,15 +151,18 @@ struct OCIImageTransfer {
         guard index.manifests.count == 1, let manifest = index.manifests.first else {
           throw ComposeError("expected one manifest in Apple's indirect image index")
         }
-        try await copy(manifest, from: source, tag: tag, depth: depth + 1)
+        try await copy(manifest, from: source, tag: tag, depth: depth + 1, indexed: true)
         return
       }
       children = index.manifests
+      indexChildren = true
     case MediaTypes.imageManifest, MediaTypes.dockerManifest:
       data = try await source.fetch(descriptor, reusing: destination)
       let manifest = try OCIDocument<Manifest>.decode(data, matching: descriptor.mediaType)
       guard manifest.schemaVersion == 2 else { throw ComposeError("invalid image manifest") }
+      try recordDeclaredType(manifest.mediaType, for: digest)
       children = [manifest.config] + manifest.layers
+      indexChildren = false
     default:
       guard depth > 0, tag.isEmpty else {
         throw ComposeError("expected an OCI image manifest or index")
@@ -149,9 +175,17 @@ struct OCIImageTransfer {
       return
     }
     for child in children {
-      try await copy(child, from: source, depth: depth + 1)
+      try await copy(child, from: source, depth: depth + 1, indexed: indexChildren)
     }
     try Task.checkCancellation()
     try await destination.push(OCIBlob(data, type: descriptor.mediaType), tag: tag)
+  }
+
+  private mutating func recordDeclaredType(_ mediaType: String?, for digest: String) throws {
+    guard let mediaType else { return }
+    if let indexed = copied[digest]?.indexedTypes.first(where: { $0 != mediaType }) {
+      throw ComposeError("unexpected OCI index member type \(indexed) for \(digest)")
+    }
+    copied[digest]?.declaredType = mediaType
   }
 }

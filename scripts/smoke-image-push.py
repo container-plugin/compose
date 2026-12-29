@@ -186,6 +186,23 @@ def cases(graph):
         Case("missing-attestation", graph.prior, missing=(graph.attestation_layer,), success=False),
         Case("single-platform", graph.arm, local_root=graph.indirect),
         *media_type_cases(graph),
+        *repeated_descriptor_cases(graph),
+    )
+
+
+def repeated_descriptor_cases(graph):
+    shared = graph.index([graph.arm, {**graph.arm, "annotations": {"org.example.ref": "second"}}])
+    wrong_size = graph.index([graph.arm, {**graph.arm, "size": graph.arm["size"] + 1}])
+    wrong_type = graph.index([graph.arm, {**graph.arm, "mediaType": DOCKER_MANIFEST}])
+    opaque = {**graph.arm, "mediaType": CONFIG}
+    wrong_blob_type = graph.index([graph.arm, opaque])
+    wrong_blob_type_first = graph.index([opaque, graph.arm])
+    return (
+        Case("repeated-descriptor", shared, local_root=shared),
+        Case("repeated-descriptor-wrong-size", graph.prior, local_root=wrong_size, success=False),
+        Case("repeated-descriptor-wrong-type", graph.prior, local_root=wrong_type, success=False),
+        Case("repeated-descriptor-as-blob", graph.prior, local_root=wrong_blob_type, success=False),
+        Case("repeated-descriptor-as-blob-first", graph.prior, local_root=wrong_blob_type_first, success=False),
     )
 
 
