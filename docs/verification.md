@@ -7,11 +7,11 @@ Start Apple Container for the native tests and checks that dispatch the installe
 
 ## Pull request and full verification
 
-GitHub Actions checks the test merge commit for each pull request. Changes limited to `README.md`, `CONTRIBUTING.md`, and Markdown under `docs/` run the Git whitespace check on Linux. Changes limited to Swift tests and prose also run Swift lint, the serial test suite, and process cleanup checks on macOS. All other changes run those macOS checks, validate the release archive, and exercise the packaged plugin against the HTTPS registry fixture.
+GitHub Actions checks the test merge commit for each pull request and the changed range for pushes to `main`. Changes limited to `README.md`, `CONTRIBUTING.md`, Markdown under `docs/`, and Dependabot configuration run Git whitespace and configuration checks on Linux. Swift test changes also run lint, the parallel Swift Testing suite, and the fixture and comparator lifetime checks. Other changes and pushes without a provable base also validate the release archive and exercise that exact archive against the HTTPS OCI registry fixtures.
 
-The workflow keeps the newest run for each pull request. Pushes to `main` and manually dispatched runs complete independently.
+Lint, Swift tests, and the release package run in independent jobs when applicable. The `verify` job reports whether all applicable jobs passed. Only new commits on the same pull request cancel its superseded workflow runs.
 
-To run the pinned Compose comparison, select **Run workflow** for **CI** in GitHub Actions. The run checks the release package and uses the three source revisions recorded in the comparator. The comparison prints the reference CLI version, fixture revisions, and counts for each mode. Run `make compare-pinned` for the same comparison locally.
+Select **Run workflow** for **CI** in GitHub Actions to run full verification and the pinned Compose comparison. The independent reference job uses the three source revisions recorded in the comparator and prints the reference CLI version, fixture revisions, and counts for each mode. Run `make compare-pinned` for the same comparison locally.
 
 ### Verify the Apple guest
 
@@ -41,8 +41,8 @@ The tests remove one replica during a stop, start, or delete request and check t
 They also check failed requests, same-name replacements, unavailable inventory, and explicit starts and recreations.
 Use `swift test --filter attachedAutoRemovalWithdrawsForeignAliases` to check a short-lived `run --rm --use-aliases` guest.
 The consumer must drop the alias even when the launcher misses the running state.
-Use `swift test --no-parallel --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
-Use `swift test --no-parallel --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
+Use `swift test --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
+Use `swift test --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
 The consumer must drop a stopped guest's name even if the attachment is still open or the scheduler missed the start or exit.
 The waiter must receive exit code 17 when the host refresh delays the result.
 Use `swift test --filter psAndStatsUseDockerConfigFormats` to check Docker CLI format preferences and command-line overrides.
@@ -54,7 +54,7 @@ swift test --filter 'LaunchProxyTests|scheduledJobUsesDockerConfigFromRegistrati
 swift test --filter 'InheritedEntrypointCLITests|appliesOrdinaryBindMountsWithExplicitDefaultOrCompatibilityOptions'
 swift test --filter 'allResourcesConvergesWithoutActiveServices|upWithoutStartIgnoresAttachmentSelection'
 swift test --filter 'configWritesThroughAnExplicitOutputPath|configRejectsSpecialOutputWithoutReplacingIt|configReportsAnUnwritableOutputWithoutReplacingIt|configDoesNotCreateMissingOutputParents'
-swift test --no-parallel --filter 'queuedScheduleRecoversAfterDeletingItsPriorRun|rejectedQueuedLaunchKeepsThePriorJob|replacementDuringQueuedRetirementKeepsThePriorVolume|acceptedQueuedScheduleDoesNotRepeatARejectedCreateAfterRestart|restartedQueuedScheduleRetainsCompletedPrerequisite|scheduledJobUsesLiveHealthOfAnotherSchedule|resumedScheduleRestoresHealthObservationWithoutAnotherFire'
+swift test --filter 'queuedScheduleRecoversAfterDeletingItsPriorRun|rejectedQueuedLaunchKeepsThePriorJob|replacementDuringQueuedRetirementKeepsThePriorVolume|acceptedQueuedScheduleDoesNotRepeatARejectedCreateAfterRestart|restartedQueuedScheduleRetainsCompletedPrerequisite|scheduledJobUsesLiveHealthOfAnotherSchedule|resumedScheduleRestoresHealthObservationWithoutAnotherFire'
 ```
 
 The schedule cases cover prior-run retirement, recovery of a pending fire, an already accepted create, completed prerequisites, and health observations across independent schedules.
