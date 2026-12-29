@@ -35,7 +35,6 @@ struct ProjectDocuments {
         }
       } catch { throw ComposeError("\(file): \(error.localizedDescription)") }
     }
-    guard !documents.isEmpty else { throw ComposeError("empty Compose file") }
     return documents
   }
 
@@ -75,6 +74,9 @@ struct ProjectDocuments {
     var model = try await merge(
       documents, files: files, directory: directory, environment: rootEnvironment,
       ancestors: ancestors)
+    guard model.object.keys.contains(where: { $0 != "version" }) else {
+      throw ComposeError("empty Compose file")
+    }
     if options.configListing == .variables {
       var fields = model.object
       try VariableModel(options: options, directory: directory).canonicalize(&fields)
