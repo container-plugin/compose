@@ -118,7 +118,8 @@ struct OCIImageTransfer {
     switch descriptor.mediaType {
     case MediaTypes.index, MediaTypes.dockerManifestList:
       data = try await source.fetch(descriptor, reusing: destination)
-      let index = try JSONDecoder().decode(ContainerizationOCI.Index.self, from: data)
+      let index = try OCIDocument<ContainerizationOCI.Index>.decode(
+        data, matching: descriptor.mediaType)
       guard index.schemaVersion == 2 else { throw ComposeError("invalid image index") }
       if depth == 0, case .store = source,
         let indirect = index.annotations?[AnnotationKeys.containerizationIndexIndirect],
@@ -133,7 +134,7 @@ struct OCIImageTransfer {
       children = index.manifests
     case MediaTypes.imageManifest, MediaTypes.dockerManifest:
       data = try await source.fetch(descriptor, reusing: destination)
-      let manifest = try JSONDecoder().decode(Manifest.self, from: data)
+      let manifest = try OCIDocument<Manifest>.decode(data, matching: descriptor.mediaType)
       guard manifest.schemaVersion == 2 else { throw ComposeError("invalid image manifest") }
       children = [manifest.config] + manifest.layers
     default:
