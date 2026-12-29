@@ -10,6 +10,7 @@ peer="$project-peer-1"
 disk="${project}_disk"
 network="${project}_lan"
 renamed_network="${project}_lan_v2"
+conflicting_network="${project}_conflict"
 binding="${project}_binding"
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
@@ -122,7 +123,7 @@ empty_project() {
     volumes=$(container volume list --format json) || return 1
     registered=$(compose volumes -q) || return 1
     printf '%s\n' "$containers" | native_absent "$app" "$peer" &&
-        printf '%s\n' "$networks" | native_absent "$network" "$renamed_network" &&
+        printf '%s\n' "$networks" | native_absent "$network" "$renamed_network" "$conflicting_network" &&
         printf '%s\n' "$volumes" | native_absent "$disk" && [ -z "$registered" ]
 }
 bind_data_intact() {
@@ -132,6 +133,9 @@ cleanup() {
     status=$?
     if [ "$started" = true ]; then
         cleanup_failed=false
+        if ! network_absent "$conflicting_network"; then
+            container network delete "$conflicting_network" || cleanup_failed=true
+        fi
         compose down --remove-orphans -v --timeout 2 </dev/null || cleanup_failed=true
         if [ -f "$work/before-rename.yaml" ] && ! network_absent "$network"; then
             compose_file="$work/before-rename.yaml"
@@ -228,7 +232,24 @@ esac
 [ "$(resource_identity network "$network" 1400)" = "$initial_network" ] || fail "Network changed on refusal"
 [ "$(network_guest app "$network" 1400 bound)" = "$original_app" ] || fail "Network conflict changed app"
 [ "$(network_guest peer "$network" 1400 peer)" = "$bound_peer" ] || fail "Network conflict changed peer"
+
+container network create "$conflicting_network"
+conflicting_subnet=$(container network inspect "$conflicting_network" |
+    jq -er '.[0].status.ipv4Subnet | strings | select(length > 0)')
+peer_ip=$(container inspect "$peer" |
+    jq -er '.[0].status.networks[0].ipv4Address | split("/")[0]')
+guest ping -c 1 -W 3 "$peer_ip"
+printf '    ipam: {config: [{subnet: "%s"}]}\n' "$conflicting_subnet" >>"$compose_file"
+if up --force-recreate app peer; then fail "Forced replacement accepted an occupied subnet"; fi
+[ "$(resource_identity network "$network" 1400)" = "$initial_network" ] || fail "Subnet conflict removed the live network"
+[ "$(network_guest app "$network" 1400 bound)" = "$original_app" ] || fail "Subnet conflict changed app"
+[ "$(network_guest peer "$network" 1400 peer)" = "$bound_peer" ] || fail "Subnet conflict changed peer"
+guest ping -c 1 -W 3 "$peer_ip"
+container network delete "$conflicting_network"
+
 up --force-recreate app peer
+actual_subnet=$(container network inspect "$network" | jq -er '.[0].status.ipv4Subnet')
+[ "$actual_subnet" = "$conflicting_subnet" ] || fail "Retry did not apply the requested subnet"
 updated_network=$(resource_identity network "$network" 1450)
 [ "$updated_network" != "$initial_network" ] || fail "Network identity did not change"
 guest sh -ec '

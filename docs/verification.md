@@ -280,7 +280,7 @@ The 23 named network cases came from `TestXService`.
 The packaged executable and the release binary were byte-identical.
 The run recorded zero unexplained differences, one-sided rejections, or comparator errors.
 The separate local suite had 24 matches and 19 shared rejections in each format.
-See the [package verification checkpoint](https://github.com/container-plugin/compose/issues/4#issuecomment-8141266050) and the [compatibility tracker](https://github.com/container-plugin/compose/issues/4) for remaining runtime differences.
+See the [package verification checkpoint](https://github.com/container-plugin/compose/issues/4#issuecomment-8141266050) for the recorded run and the [compatibility milestone](https://github.com/container-plugin/compose/milestone/2) for open runtime issues.
 
 ## Check registry transport without a guest
 
