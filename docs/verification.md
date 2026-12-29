@@ -9,7 +9,7 @@ Start Apple Container for the native tests and checks that dispatch the installe
 
 GitHub Actions checks the test merge commit for each pull request and the changed range for pushes to `main`. Changes limited to `README.md`, `CONTRIBUTING.md`, Markdown under `docs/`, and Dependabot configuration run Git whitespace and configuration checks on Linux. Swift test changes also run lint, the parallel Swift Testing suite, and the fixture and comparator lifetime checks. Other changes and pushes without a provable base also validate the release archive and exercise that exact archive against the HTTPS OCI registry fixtures.
 
-Lint, Swift tests, and the release package run in independent jobs when applicable. The `verify` job reports whether all applicable jobs passed. Only new commits on the same pull request cancel its superseded workflow runs.
+Lint, the Swift test build, and the release package run independently when applicable. Two Swift jobs share the debug products from that build and run `LifecycleTests` and the remaining suites in parallel. The remaining-suites job also checks fixture and comparator lifetimes. The `verify` job reports whether all applicable jobs passed. Only new commits on the same pull request cancel its superseded workflow runs.
 
 Select **Run workflow** for **CI** in GitHub Actions to run full verification and the pinned Compose comparison. The independent reference job uses the three source revisions recorded in the comparator and prints the reference CLI version, fixture revisions, and counts for each mode. Run `make compare-pinned` for the same comparison locally.
 
