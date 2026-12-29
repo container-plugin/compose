@@ -1224,6 +1224,7 @@ External networks and networks with attached containers stay in place.
 If a same-name network has changed and a container outside your selection still uses it, Compose warns and keeps the network. Selected replicas can continue using it.
 To replace a same-name network with attached replicas, select all consumers and pass `--force-recreate` to `up` or `create`.
 Apple Container cannot disconnect and reconnect existing guests to a replacement network. Docker Compose v5.8.1 can reconnect the original containers.
+If the requested IPv4 subnet overlaps another network during preflight, Compose refuses the replacement before stopping the existing guests.
 
 Changing a network's `name` creates a separate network. With recreation enabled, Compose replaces the selected replicas that need to move.
 The old network remains available to unselected replicas.
