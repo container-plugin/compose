@@ -18,6 +18,7 @@ from uuid import uuid4
 
 MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 INDEX = "application/vnd.oci.image.index.v1+json"
+DOCKER_MANIFEST_LIST = "application/vnd.docker.distribution.manifest.list.v2+json"
 PROJECT = "application/vnd.docker.compose.project"
 LEGACY_CONFIG = "application/vnd.docker.compose.config.empty.v1+json"
 EMPTY_CONFIG = "application/vnd.oci.empty.v1+json"
@@ -605,6 +606,46 @@ def exercise_referrers_fallback(workspace, swift, env):
     print("swift: validated fallback referrers indexes and preserved existing descriptors")
 
 
+def exercise_project_media_types(workspace, registry, manifest, invoke):
+    missing = object()
+    wrong = {
+        MANIFEST: INDEX,
+        INDEX: MANIFEST,
+        DOCKER_MANIFEST_LIST: INDEX,
+    }
+    for name, media_type in (("manifest", MANIFEST), ("index", INDEX),
+                             ("docker-list", DOCKER_MANIFEST_LIST)):
+        for case, declaration in (("matching", media_type), ("omitted", missing),
+                                  ("mismatch", wrong[media_type]), ("empty", ""), ("null", None)):
+            repository = f"{name}-{case}"
+            for layer in manifest["layers"]:
+                key = layer["digest"]
+                registry.blobs[repository, key] = registry.blobs["private", key]
+            document = dict(manifest)
+            if media_type != MANIFEST:
+                descriptor = registry.store_manifest(repository, "child", MANIFEST, json_bytes(manifest))
+                document = {"schemaVersion": 2, "manifests": [dict(descriptor, artifactType=PROJECT)]}
+            if declaration is missing:
+                document.pop("mediaType", None)
+            else:
+                document["mediaType"] = declaration
+            registry.store_manifest(repository, "test", media_type, json_bytes(document))
+            cache = workspace / "media-type-cache" / repository
+            registry.auth_requests.clear()
+            succeeds = case in ("matching", "omitted")
+            result = invoke(["-f", f"oci://{registry.host}/{repository}:test",
+                             "config", "--format", "json"], cache, succeeds)
+            if succeeds:
+                assert json.loads(result.stdout)["services"]["app"]["image"] == "scratch"
+                assert list(cache.rglob("compose.yaml")), repository
+            else:
+                authorized_gets = [path for method, path, authorized in registry.auth_requests
+                                   if method == "GET" and authorized and path.startswith(f"/v2/{repository}/")]
+                assert len(authorized_gets) == 1 and "/manifests/" in authorized_gets[0], authorized_gets
+                assert not cache.exists(), repository
+    print("swift: rejected conflicting Compose project media types before loading children")
+
+
 def exercise_https(workspace, swift):
     compose_file = workspace / "compose.yaml"
     compose_file.write_text("services: {app: {image: scratch}}\n")
@@ -614,10 +655,13 @@ def exercise_https(workspace, swift):
         "CONTAINER_REGISTRY_USER": FIXTURE_USER, "CONTAINER_REGISTRY_TOKEN": FIXTURE_TOKEN,
     }
 
-    def invoke(registry, arguments, *, trust, succeeds):
+    def invoke(registry, arguments, *, trust, succeeds, cache=None):
+        environment = dict(env, CONTAINER_REGISTRY_HOST=registry.host, SSL_CERT_FILE=str(trust))
+        if cache is not None:
+            environment["XDG_CACHE_HOME"] = str(cache)
         result = subprocess.run(
             swift + arguments, cwd=workspace, stdin=subprocess.DEVNULL,
-            env=dict(env, CONTAINER_REGISTRY_HOST=registry.host, SSL_CERT_FILE=str(trust)),
+            env=environment,
             capture_output=True, text=True, timeout=45,
         )
         if (result.returncode == 0) != succeeds:
@@ -647,6 +691,11 @@ def exercise_https(workspace, swift):
             invoke(registry, arguments, trust=unrelated, succeeds=False)
             assert registry.tls_attempts > attempts, "missing-trust control did not reach the TLS listener"
             assert not registry.auth_requests, "missing-trust control reached HTTP"
+        exercise_project_media_types(
+            workspace, registry, json.loads(content),
+            lambda arguments, cache, succeeds: invoke(
+                registry, arguments, trust=certificate, succeeds=succeeds, cache=cache),
+        )
     print("swift: published and loaded an authenticated HTTPS artifact and rejected an unrelated root")
 
     with serving(Registry(tls=tls)) as registry:
