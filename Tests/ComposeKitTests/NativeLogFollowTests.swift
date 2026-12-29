@@ -99,6 +99,40 @@ struct NativeLogFollowTests {
     #expect(fixture.output == "old start\n")
   }
 
+  @Test(arguments: [false, true])
+  func handsOffARunningNativeFollowerToAReplacement(_ interrupt: Bool) throws {
+    let fixture = try NativeLogFixture()
+    defer { fixture.remove() }
+    let id = "logfixture-app-1"
+    try fixture.write("old workload\n", to: id)
+    try fixture.inventory([fixture.record(id, running: true)])
+    let child = try fixture.launch(["app"])
+    defer { fixture.stop(child) }
+    let original = try fixture.followerPIDs()
+    try #require(fixture.wait { fixture.output == "old workload\n" })
+
+    try fixture.write("replacement workload\n", to: id)
+    try fixture.inventory([fixture.record(id, running: true, restarted: true, replacement: true)])
+    try #require(fixture.wait { fixture.output == "old workload\nreplacement workload\n" })
+    try #require(
+      fixture.wait { fixture.read("pids") != original.map(String.init).joined(separator: " ") })
+    let replacement = try fixture.followerPIDs()
+    fixture.checkFollowerExited(original)
+    try fixture.write("replacement live output\n", to: "live")
+    try #require(fixture.wait { fixture.output.hasSuffix("replacement live output\n") })
+
+    if interrupt {
+      try #require(kill(child.processIdentifier, SIGINT) == 0)
+    } else {
+      try fixture.inventory([fixture.record(id, restarted: true, replacement: true)])
+    }
+    try #require(fixture.wait { !child.isRunning })
+    #expect(child.terminationReason == .exit)
+    #expect(child.terminationStatus == (interrupt ? 128 + SIGINT : 0))
+    #expect(fixture.output == "old workload\nreplacement workload\nreplacement live output\n")
+    fixture.checkFollowerExited(replacement)
+  }
+
   @Test(arguments: [SIGINT, SIGTERM])
   func interruptReleasesTheNativeFollowerTree(_ number: Int32) throws {
     let fixture = try NativeLogFixture()
@@ -279,10 +313,18 @@ private struct NativeLogFixture {
     return condition()
   }
 
-  func checkFollowerExited() throws {
+  func followerPIDs() throws -> [Int32] {
     try #require(wait { read("pids").split(separator: " ").count == 3 })
     let ids = read("pids").split(separator: " ").compactMap { Int32($0) }
     try #require(ids.count == 3)
+    return ids
+  }
+
+  func checkFollowerExited() throws {
+    checkFollowerExited(try followerPIDs())
+  }
+
+  func checkFollowerExited(_ ids: [Int32]) {
     #expect(
       wait {
         ids.allSatisfy { pid in
