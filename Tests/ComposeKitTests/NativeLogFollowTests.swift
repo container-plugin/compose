@@ -62,6 +62,43 @@ struct NativeLogFollowTests {
     #expect(fixture.output.isEmpty)
   }
 
+  @Test func replaysAnExitedNativeReplacementOnceEvenWithTheSameStartDate() throws {
+    let fixture = try NativeLogFixture()
+    defer { fixture.remove() }
+    let id = "logfixture-app-1"
+    try fixture.write("old start\n", to: id)
+    try fixture.inventory([fixture.record(id)])
+    let child = try fixture.launch(["app"])
+    defer { fixture.stop(child) }
+    try #require(fixture.wait { fixture.output == "old start\n" })
+    try #require(child.isRunning)
+
+    try fixture.write("replacement start\n", to: id)
+    try fixture.inventory([fixture.record(id, replacement: true)])
+    try #require(fixture.wait { !child.isRunning })
+    #expect(child.terminationStatus == 0)
+    #expect(fixture.output == "old start\nreplacement start\n")
+  }
+
+  @Test func waitsForANativeReplacementThatHasNeverStarted() throws {
+    let fixture = try NativeLogFixture()
+    defer { fixture.remove() }
+    let id = "logfixture-app-1"
+    try fixture.write("old start\n", to: id)
+    try fixture.inventory([fixture.record(id)])
+    let child = try fixture.launch(["app"])
+    defer { fixture.stop(child) }
+    try #require(fixture.wait { fixture.output == "old start\n" })
+
+    try fixture.write("stale output\n", to: id)
+    try fixture.inventory([fixture.record(id, replacement: true, hasStarted: false)])
+    try #require(fixture.wait { fixture.read("seen-inventory") == fixture.read("inventory") })
+    try fixture.inventory([])
+    try #require(fixture.wait { !child.isRunning })
+    #expect(child.terminationStatus == 0)
+    #expect(fixture.output == "old start\n")
+  }
+
   @Test(arguments: [SIGINT, SIGTERM])
   func interruptReleasesTheNativeFollowerTree(_ number: Int32) throws {
     let fixture = try NativeLogFixture()
@@ -178,12 +215,13 @@ private struct NativeLogFixture {
 
   func record(
     _ id: String, service: String = "app", index: Int = 1,
-    running: Bool = false, restarted: Bool = false, oneOff: Bool = false
+    running: Bool = false, restarted: Bool = false, oneOff: Bool = false,
+    replacement: Bool = false, hasStarted: Bool = true
   ) -> Value {
     [
       "id": .string(id),
       "configuration": [
-        "creationDate": "2026-01-01T00:00:00Z",
+        "creationDate": replacement ? "2026-01-01T00:00:01Z" : "2026-01-01T00:00:00Z",
         "image": ["descriptor": ["digest": "sha256:fake"]],
         "labels": [
           Label.project: "logfixture", Label.service: .string(service),
@@ -193,7 +231,8 @@ private struct NativeLogFixture {
       ],
       "status": [
         "state": running ? "running" : "stopped",
-        "startedDate": restarted ? "2026-01-01T00:00:02Z" : "2026-01-01T00:00:01Z",
+        "startedDate":
+          hasStarted ? (restarted ? "2026-01-01T00:00:02Z" : "2026-01-01T00:00:01Z") : .null,
       ],
     ]
   }
@@ -300,7 +339,11 @@ private struct NativeLogFixture {
       return <$file>;
     }
     if ($command eq 'list') {
-      print read_file('inventory');
+      my @inventory = read_file('inventory');
+      open my $seen, '>', 'seen-inventory' or die $!;
+      print {$seen} @inventory;
+      close $seen;
+      print @inventory;
       exit 0;
     }
     die "unexpected container command: $command" unless $command eq 'logs';

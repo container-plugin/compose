@@ -511,13 +511,14 @@ private struct LogDiscovery {
           pending.removeValue(forKey: id)
           continue
         }
-        if record.operationFinished
-          && (!record.isSameContainer(as: previous)
-            || record.raw["status"]["startedDate"].isNull
-            || record.raw["status"]["startedDate"] == previous.raw["status"]["startedDate"])
-        {
-          pending[id] = .native(record)
-          continue
+        if record.operationFinished {
+          let started = record.raw["status"]["startedDate"]
+          let sameStart =
+            record.isSameContainer(as: previous) && started == previous.raw["status"]["startedDate"]
+          if started.isNull || sameStart {
+            pending[id] = .native(record)
+            continue
+          }
         }
         if !supervised && start == nil {
           try window.validateNativeOutput(for: id)
