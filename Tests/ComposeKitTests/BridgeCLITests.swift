@@ -62,7 +62,7 @@ struct BridgeCLITests {
     #expect(try fixture.succeed(list + ["--format={{json.}}"]).isEmpty)
   }
 
-  @Test(.serialized, arguments: ["convert", "create"])
+  @Test(arguments: ["convert", "create"])
   func stagedOutputReleasesHelpersAndRollsBackOnInterruption(_ command: String) throws {
     let fixture = try EnvironmentControlsFixture()
     defer { fixture.remove() }
@@ -148,16 +148,8 @@ struct BridgeCLITests {
       converts
       ? ["bridge", "convert", "--output", output.path, "--yes"]
       : ["bridge", "transformations", "create", "--from", "fixture-transformer", output.path]
-    let peerInput = Pipe()
-    let peer = Process()
-    peer.executableURL = URL(fileURLWithPath: "/bin/cat")
-    peer.standardInput = peerInput
-    peer.standardOutput = FileHandle.nullDevice
-    try peer.run()
-    defer {
-      try? peerInput.fileHandleForWriting.close()
-      peer.waitUntilExit()
-    }
+    let peer = try startUnrelatedFixtureProcess()
+    defer { peer.stop() }
     for status: Int32 in [29, 130, 143, 0] {
       let control = fixture.directory.appendingPathComponent("control-\(status)")
       let ready = control.appendingPathComponent("ready")
@@ -227,7 +219,8 @@ struct BridgeCLITests {
         }
       }
       try #require(bindListener() == -1 && errno == EADDRINUSE)
-      try #require(child.isRunning && peer.isRunning)
+      try #require(child.isRunning)
+      try #require(peer.pollExit() == nil)
       if status == 130 || status == 143 {
         try #require(kill(child.processIdentifier, status == 130 ? SIGINT : SIGTERM) == 0)
       } else {
@@ -244,7 +237,7 @@ struct BridgeCLITests {
       }
       #expect(workersExited(), "Bridge helpers still alive: \(pids)")
       #expect(bindListener() == 0)
-      #expect(peer.isRunning)
+      #expect(try peer.pollExit() == nil)
       let expected = converts || status == 0 ? ["rendered"] : []
       #expect(try files.contentsOfDirectory(atPath: parent.path) == expected)
       #expect(try files.contentsOfDirectory(atPath: temporary.path).isEmpty)

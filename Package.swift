@@ -43,6 +43,6 @@ let package = Package(
       dependencies: ["CommandProcess", .product(name: "Yams", package: "Yams")],
       path: "Sources/ComposeCompare"
     ),
-    .testTarget(name: "ComposeKitTests", dependencies: ["ComposeKit"]),
+    .testTarget(name: "ComposeKitTests", dependencies: ["ComposeKit", "CommandProcess"]),
   ]
 )
