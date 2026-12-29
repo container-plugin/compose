@@ -582,6 +582,8 @@ def exercise_referrers_fallback(workspace, swift, env):
     snapshots = {}
     with serving(ReferrersRegistry()) as registry:
         root = seed_image(registry)
+        _, root_bytes = registry.manifests["seed", "image"]
+        root = dict(root, data=base64.b64encode(root_bytes).decode("ascii"))
         compose_file = workspace / "referrers.yaml"
         compose_file.write_text(f"services: {{app: {{image: '{registry.host}/seed:image'}}}}\n")
         for repository in cases:

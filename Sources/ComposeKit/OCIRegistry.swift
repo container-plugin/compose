@@ -188,22 +188,27 @@ struct OCIRegistry: Sendable {
     } catch RegistryClient.Error.invalidStatus(_, let status, _) where status.code == 404 {
       existing = nil
     }
-    var list = ContainerizationOCI.Index(manifests: [])
+    var updated: Value = ["schemaVersion": 2, "manifests": []]
+    let decoder = JSONDecoder()
     if let existing {
       guard existing.mediaType == MediaTypes.index else {
         throw ComposeError("refusing to replace a non-index referrers tag \(tag)")
       }
-      list = try OCIDocument<ContainerizationOCI.Index>.decode(
-        await fetch(existing), matching: existing.mediaType)
+      let bytes = try await fetch(existing)
+      let list = try OCIDocument<ContainerizationOCI.Index>.decode(
+        bytes, matching: existing.mediaType)
       guard Self.isReferrersList(list) else {
         throw ComposeError("invalid OCI referrers list at \(tag)")
       }
       if list.manifests.contains(where: { $0.digest == published.digest }) { return }
+      // The typed descriptor omits OCI's embedded data field.
+      updated = try decoder.decode(Value.self, from: bytes)
     } else if alreadyListed {
       return
     }
-    let updated = ContainerizationOCI.Index(
-      manifests: list.manifests + [published], annotations: list.annotations)
+    let entry = try decoder.decode(Value.self, from: JSONEncoder().encode(published))
+    updated["mediaType"] = .string(MediaTypes.index)
+    updated["manifests"] = .array(updated["manifests"].array + [entry])
     try await push(OCIBlob(updated, type: MediaTypes.index), tag: tag)
   }
 
