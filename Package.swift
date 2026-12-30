@@ -12,7 +12,7 @@ let package = Package(
     .package(url: "https://github.com/apple/swift-log.git", from: "1.10.1"),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.80.0"),
     .package(url: "https://github.com/jpsim/Yams.git", from: "6.2.2"),
-    .package(url: "https://github.com/ajevans99/swift-json-schema.git", exact: "0.15.0"),
+    .package(url: "https://github.com/ajevans99/swift-json-schema.git", exact: "0.16.0"),
     .package(url: "https://github.com/facebook/zstd.git", exact: "1.5.7"),
   ],
   targets: [
