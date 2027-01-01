@@ -5,7 +5,7 @@ The standalone Swift executable has a macOS 15 deployment target.
 
 ## Build and install
 
-1. Install [Apple Container](https://github.com/apple/container/tree/762220b3d13518565d5388996175ecc41b05d2f7#initial-install).
+1. Install [Apple Container](https://github.com/apple/container/tree/1.8.0#initial-install).
 2. Install Xcode or Command Line Tools with Swift 6.2.4 or later.
    The pinned [Swift Collections release](https://github.com/apple/swift-collections/blob/1.7.8/README.md#minimum-required-swift-toolchain-version) sets the minimum compiler version.
 3. From the repository root, choose the installation command below.
