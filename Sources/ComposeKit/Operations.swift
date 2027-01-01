@@ -382,11 +382,12 @@ extension Engine {
     while !pending.isEmpty {
       try cli.checkInterruption()
       let byID = try containerIndex(snapshot.records)
-      let saved = try nativeExitCodes(
+      let saved = try nativeStoppedStatus(
         for: byID.filter { id, record in
           guard let target = pending[id], target.operationFinished else { return false }
           return matchesTarget(record, target) && !isActive(record)
-        })
+        }, checkCreation: false
+      ).codes
       for (id, target) in pending.sorted(by: { $0.key < $1.key }) {
         let observedExit: Int32?
         if let observer = independent[id] {

@@ -40,12 +40,11 @@ extension Engine {
       return operationFlag("orphans", default: true) || !requested.isEmpty
         || project.files.isEmpty || project.services[container.service ?? ""] != nil
     }
-    let saved =
-      if includeStopped && (!states.isEmpty || (!quiet && !servicesOnly)) {
-        try nativeExitCodes(for: containerIndex(visible.filter { !restarting.contains($0.id) }))
-      } else {
-        [String: Int32]()
-      }
+    let detailed = includeStopped && (!states.isEmpty || (!quiet && !servicesOnly))
+    let finished =
+      detailed ? visible.filter { $0.operationFinished && !restarting.contains($0.id) } : []
+    let (saved, created) = try nativeStoppedStatus(
+      for: containerIndex(finished), checkCreation: true)
     func exitCode(_ container: ContainerRecord) -> Int? {
       saved[container.id].map(Int.init) ?? project.exitCode(for: container)
     }
@@ -54,7 +53,7 @@ extension Engine {
         || states.contains(
           restarting.contains(container.id)
             ? "restarting"
-            : container.operationState(observedExitCode: exitCode(container)))
+            : container.inventoryState(observedExitCode: exitCode(container), created: created))
     }.sorted { $0.id < $1.id }
 
     if quiet {
@@ -80,6 +79,7 @@ extension Engine {
           }
           return container.operationSummary(
             noTrunc: operationFlag("no-trunc"), observedExitCode: exitCode(container),
+            created: created,
             health: project.health(for: container)?.state,
             restarting: restarting.contains(container.id),
             exposedPorts: exposedPorts)
@@ -125,6 +125,8 @@ extension Engine {
     let containers = try cli.inventory().filter {
       $0.project != nil && $0.isComposeWorkload && (operationFlag("all") || $0.running)
     }
+    let undated = operationFlag("quiet") ? [] : containers.filter(\.needsCreationCheck)
+    let created = try nativeStoppedStatus(for: containerIndex(undated), checkCreation: true).created
     let groups = Dictionary(grouping: containers) { $0.project ?? "" }
     let rows = groups.keys.sorted().compactMap { name -> Value? in
       guard let records = groups[name],
@@ -133,7 +135,8 @@ extension Engine {
             $0.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
           })
       else { return nil }
-      let counts = Dictionary(grouping: records, by: \.operationState).mapValues(\.count)
+      let counts = Dictionary(grouping: records) { $0.inventoryState(created: created) }
+        .mapValues(\.count)
       let status = counts.keys.sorted().map { "\($0)(\(counts[$0, default: 0]))" }.joined(
         separator: ", ")
       let labels = records.sorted { $0.id < $1.id }.compactMap { $0.labels[Label.configFiles] }
@@ -293,14 +296,20 @@ extension ContainerRecord {
   var operationFinished: Bool { ["stopped", "exited", "created", "dead"].contains(state) }
 
   var operationState: String {
-    operationState(observedExitCode: nil)
-  }
-
-  func operationState(observedExitCode: Int?) -> String {
     if paused { return "paused" }
     if state != "stopped" { return state }
-    return raw["status"]["startedDate"].isNull && operationExitCode == nil
-      && observedExitCode == nil ? "created" : "exited"
+    return raw["status"]["startedDate"].isNull && operationExitCode == nil ? "created" : "exited"
+  }
+
+  var needsCreationCheck: Bool {
+    state == "stopped" && operationState == "created"
+      && raw["configuration"]["runtimeHandler"] == "container-runtime-linux"
+  }
+
+  fileprivate func inventoryState(observedExitCode: Int? = nil, created: Set<String>) -> String {
+    if state == "stopped", observedExitCode != nil { return "exited" }
+    if needsCreationCheck, !created.contains(id) { return "stopped" }
+    return operationState
   }
 
   var operationPorts: [OperationPort] {
@@ -310,11 +319,12 @@ extension ContainerRecord {
   }
 
   func operationSummary(
-    noTrunc: Bool, observedExitCode: Int? = nil, health: Health? = nil,
+    noTrunc: Bool, observedExitCode: Int? = nil, created: Set<String> = [], health: Health? = nil,
     restarting: Bool = false, exposedPorts: [String] = []
   ) -> Value {
     let displayState =
-      restarting ? "restarting" : operationState(observedExitCode: observedExitCode)
+      restarting
+      ? "restarting" : inventoryState(observedExitCode: observedExitCode, created: created)
     let code = operationExitCode ?? observedExitCode
     let configuration = raw["configuration"]
     let process = configuration["initProcess"]
@@ -353,7 +363,8 @@ extension ContainerRecord {
       "CreatedAt": .string(operationCreatedAt(date)), "RunningFor": .string(operationAge(date)),
       "State": .string(displayState), "Status": .string(status),
       "Health": .string(health?.rawValue ?? ""),
-      "ExitCode": code.map(Value.int) ?? (displayState == "exited" ? .null : 0),
+      "ExitCode": code.map(Value.int)
+        ?? (["exited", "stopped"].contains(displayState) ? .null : 0),
       "Publishers": .array(ports.map(\.json)),
       "Ports": .string(OperationPort.display(ports)),
       "Labels": .string(operationLabels(labels)),

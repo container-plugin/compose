@@ -146,17 +146,21 @@ extension Project {
 }
 
 extension Engine {
-  func nativeExitCodes(for records: [String: ContainerRecord]) throws -> [String: Int32] {
-    guard !cli.dryRun else { return [:] }
+  func nativeStoppedStatus(for records: [String: ContainerRecord], checkCreation: Bool) throws
+    -> (codes: [String: Int32], created: Set<String>)
+  {
+    guard !cli.dryRun else { return ([:], []) }
     let saved = records.compactMapValues { project.nativeExitStatus(for: $0) }
-    guard !saved.isEmpty,
-      let starts = try NativeStart.read(
-        records.filter { saved[$0.key] != nil }, root: nil, timeout: 1, status: .stopped,
-        check: cli.checkInterruption)
-    else { return [:] }
+    let candidates = records.filter {
+      saved[$0.key] != nil || (checkCreation && $0.value.needsCreationCheck)
+    }
+    guard !candidates.isEmpty,
+      let inventory = try NativeStart.read(
+        candidates, root: nil, timeout: 1, status: .stopped, check: cli.checkInterruption)
+    else { return ([:], []) }
     var codes: [String: Int32] = [:]
-    for (id, exit) in saved { codes[id] = exit.code(matching: starts[id]) }
-    return codes
+    for (id, exit) in saved { codes[id] = exit.code(matching: inventory.starts[id]) }
+    return (codes, inventory.created)
   }
 
   func statusSnapshot(_ services: [String], includeOneOff: Bool) throws -> (

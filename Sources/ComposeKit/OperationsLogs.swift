@@ -785,7 +785,7 @@ private func followOperationLogs(
   if let directory = sources.first(where: \.useNativeInventory)?.startupLogDirectory {
     let records = try containerIndex(sources.filter(\.useNativeInventory).map(\.record))
     enrolledStarts = try NativeStart.read(
-      records, root: directory.deletingLastPathComponent(), timeout: 1, check: check)
+      records, root: directory.deletingLastPathComponent(), timeout: 1, check: check)?.starts
     if let enrolledStarts {
       sources.removeAll { $0.useNativeInventory && enrolledStarts[$0.record.id] == nil }
     } else {
@@ -807,7 +807,8 @@ private func followOperationLogs(
     {
       guard
         let current = NativeStart.read(
-          original, root: directory.deletingLastPathComponent(), timeout: timeout, check: {})
+          original, root: directory.deletingLastPathComponent(), timeout: timeout, check: {})?
+          .starts
       else { return nil }
       return Set(current.keys.filter { current[$0] == enrolledStarts?[$0] })
     }

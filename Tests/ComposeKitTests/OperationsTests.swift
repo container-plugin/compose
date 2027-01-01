@@ -24,6 +24,29 @@ struct OperationsTests {
     #expect(exitedOutput["ExitCode"].isNull)
   }
 
+  @Test func undatedLinuxGuestsNeedConfirmationBeforeReportingCreated() throws {
+    var raw = try container(state: "stopped").raw
+    raw["configuration"]["runtimeHandler"] = "container-runtime-linux"
+    let guest = try ContainerRecord(raw)
+    let restored = guest.operationSummary(noTrunc: true)
+    #expect(restored["State"] == "stopped")
+    #expect(restored["Status"] == "Stopped")
+    #expect(restored["ExitCode"].isNull)
+    let current = guest.operationSummary(noTrunc: true, created: [guest.id])
+    #expect(current["State"] == "created")
+    let observed = guest.operationSummary(noTrunc: true, observedExitCode: 23)
+    #expect(observed["State"] == "exited")
+    #expect(observed["ExitCode"] == 23)
+  }
+
+  @Test func nativeCreationMustFollowServerLaunchEvenWithinTheSameSecond() {
+    let server = NativeStart.Server(pid: 42, birth: .init(seconds: 100, microseconds: 500_000))
+    #expect(!server.predates(Date(timeIntervalSince1970: 100.25)))
+    #expect(!server.predates(Date(timeIntervalSince1970: 100.5)))
+    #expect(server.predates(Date(timeIntervalSince1970: 100.75)))
+    #expect(!NativeStart.Server(pid: 42, birth: nil).predates(Date(timeIntervalSince1970: 101)))
+  }
+
   @Test(arguments: [Int32(0), 37])
   func savedNativeExitRequiresTheSamePreciseStart(_ code: Int32) throws {
     let root = URL(fileURLWithPath: "/test/container")
