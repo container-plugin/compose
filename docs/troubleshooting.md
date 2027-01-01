@@ -101,7 +101,7 @@ Apple accepted the mapping, but the Linux guest had only loopback and link-local
 `pull` uses Apple's image service.
 For [`push` and `build --push`](compatibility.md#push-images), the Swift OCI client sends manifests and layers from Apple's local image store.
 All three commands use HTTPS.
-Like [Docker Compose](https://github.com/docker/compose/blob/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c/cmd/compose/compose.go#L265), the plugin limits the global `--insecure-registry` option to Compose artifacts.
+Like [Docker Compose](https://github.com/docker/compose/blob/main/cmd/compose/compose.go), the plugin limits the global `--insecure-registry` option to Compose artifacts.
 It does not switch ordinary service image transfers to HTTP.
 
 For an isolated development registry, check its `/v2/` endpoint from the host.

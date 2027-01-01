@@ -54,6 +54,6 @@ For dependency changes, check the generated SwiftPM bundles, privacy manifests a
 
 ## Update the Compose schema
 
-The resource at `Sources/ComposeKit/Resources/compose-spec.json` is a copy of the [Compose Specification schema](https://github.com/compose-spec/compose-spec/blob/2109aa20513b6aa60c40c994b7b1496911734187/schema/compose-spec.json).
-When you replace the schema, record its revision here and review the changes to `NOTICE` and `Licenses/compose-spec.txt`.
+The resource at `Sources/ComposeKit/Resources/compose-spec.json` is a copy of the [Compose Specification schema](https://github.com/compose-spec/compose-spec/blob/main/schema/compose-spec.json).
+When you replace the schema, update the comparison input and review the changes to `NOTICE` and `Licenses/compose-spec.txt`.
 Run both comparison suites and add cases for any changed validation rule.

@@ -169,9 +169,9 @@ The script leaves its current branch and working tree alone.
 
 | Make variable | Default checkout | Fixture source |
 | --- | --- | --- |
-| `DOCKER_COMPOSE_CHECKOUT` | `~/Projects/github.com/docker/compose` | Docker Compose [test data](https://github.com/docker/compose/tree/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c/internal/e2e/testdata) and [fixtures](https://github.com/docker/compose/tree/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c/internal/e2e/fixtures) |
-| `COMPOSE_GO_CHECKOUT` | `~/Projects/github.com/compose-spec/compose-go` | [Compose Go CLI](https://github.com/compose-spec/compose-go/tree/24017bbea108de82082eaf7957341bc2c2c776cc/cli/testdata) and [loader](https://github.com/compose-spec/compose-go/tree/24017bbea108de82082eaf7957341bc2c2c776cc/loader/testdata) test data |
-| `COMPOSE_SPEC_CHECKOUT` | `~/Projects/github.com/compose-spec/compose-spec` | [Compose Specification](https://github.com/compose-spec/compose-spec/tree/2109aa20513b6aa60c40c994b7b1496911734187) examples |
+| `DOCKER_COMPOSE_CHECKOUT` | `~/Projects/github.com/docker/compose` | Docker Compose [test data](https://github.com/docker/compose/tree/main/internal/e2e/testdata) and [fixtures](https://github.com/docker/compose/tree/main/internal/e2e/fixtures) |
+| `COMPOSE_GO_CHECKOUT` | `~/Projects/github.com/compose-spec/compose-go` | [Compose Go CLI](https://github.com/compose-spec/compose-go/tree/main/cli/testdata) and [loader](https://github.com/compose-spec/compose-go/tree/main/loader/testdata) test data |
+| `COMPOSE_SPEC_CHECKOUT` | `~/Projects/github.com/compose-spec/compose-spec` | [Compose Specification](https://github.com/compose-spec/compose-spec/tree/main) examples |
 
 For a different checkout, use `make compare-upstream DOCKER_COMPOSE_CHECKOUT="$HOME/src/compose"` or `make compare-loader COMPOSE_GO_CHECKOUT="$HOME/src/compose-go"`.
 
@@ -182,10 +182,10 @@ Array order and scalar types still matter.
 The comparison runs each test data file as the main Compose file.
 It also reads Docker Compose fixtures with a top-level `services` or `jobs` key.
 
-`make compare-examples` reads YAML blocks in the specification and raw strings in the [Compose Go tests](https://github.com/compose-spec/compose-go/tree/24017bbea108de82082eaf7957341bc2c2c776cc).
+`make compare-examples` reads YAML blocks in the specification and raw strings in the [Compose Go tests](https://github.com/compose-spec/compose-go/tree/main).
 It selects blocks with a top-level `services` or `jobs` key and excludes the combined `spec.md`, its header, OCI references, and remote includes and inheritance.
 The inline collection covers the CLI, loader, paths, schema, transforms, types, and validation.
-It also runs 62 [override cases](https://github.com/compose-spec/compose-go/tree/24017bbea108de82082eaf7957341bc2c2c776cc/override) with the base and override files together.
+It also runs 62 [override cases](https://github.com/compose-spec/compose-go/tree/main/override) with the base and override files together.
 Each example runs in its own directory without other files or values supplied by the Go test.
 Shared rejections include incomplete examples. A mode fails if both clients reject every input.
 
@@ -195,7 +195,7 @@ Shared rejections include incomplete examples. A mode fails if both clients reje
 | `no-build` | Both `build --print` commands succeeded without producing a plan. |
 | `both-reject` | Both exited with status 1, a diagnostic, and empty standard output. Local negative cases also require a shared diagnostic marker. |
 | `secret-omitted` | Docker included a resolved secret in `x-#value` with `--no-interpolate`. The Swift output omitted it and matched in every other field. |
-| `named-network` | Docker misread `x-network` in [TestXService](https://github.com/compose-spec/compose-go/blob/24017bbea108de82082eaf7957341bc2c2c776cc/loader/loader_test.go#L2334). The plugin preserved the name and passed the comparison with a renamed network. |
+| `named-network` | Docker misread `x-network` in [TestXService](https://github.com/compose-spec/compose-go/blob/main/loader/loader_test.go). The plugin preserved the name and passed the comparison with a renamed network. |
 | Other results | A different model, a one-sided rejection, a crash, a timeout, or a harness error fails the target. |
 
 For `named-network`, the tool checks Docker's specific `#extensions` error or its incorrect network entry with `--no-consistency`.
@@ -258,7 +258,7 @@ See [runtime compatibility](compatibility.md#service-lifecycle) before starting 
 
 ### Reference results
 
-The packaged executable produced these results on Apple silicon against Docker Compose `v5.8.1-84-g051fa5e1c`.
+The packaged executable produced these results on Apple silicon against the Docker Compose checkout selected for that comparison.
 Use `make compare-pinned` to run the comparison against the pinned reference revision.
 The 1,073 inputs include 343 Docker Compose files, 51 Compose Go files, 96 specification examples, and 583 inline examples and override pairs.
 Each executable ran all 26 modes for 27,898 outcomes.

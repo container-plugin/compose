@@ -4,8 +4,8 @@ The [OCI Image v1.1.1](https://github.com/opencontainers/image-spec/tree/v1.1.1)
 Compose Specification interoperability and Docker CLI compatibility apply where they preserve OCI semantics.
 The [OCI verification matrix](https://github.com/container-plugin/coordination/issues/1) links product checks and open limitations.
 
-The reference CLI is [Docker Compose v5.8.1-84-g051fa5e1c](https://github.com/docker/compose/tree/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c).
-The runtime adapter targets [Apple Container 1.8.0](https://github.com/apple/container/tree/762220b3d13518565d5388996175ecc41b05d2f7).
+The reference CLI is built from the Docker Compose checkout selected by [ComposeCompare](../Sources/ComposeCompare/main.swift).
+The runtime adapter targets [Apple Container 1.8.0](https://github.com/apple/container/tree/1.8.0).
 The [configuration comparison](verification.md#compare-with-docker-compose) checks parsed YAML and JSON, service hashes, and exit status for specific inputs.
 The plugin uses Apple's Swift client for settings that the CLI cannot express and checks the selected runtime before launch.
 
@@ -191,7 +191,7 @@ Use `--format json` for an array or `--format '{{json.}}'` for one object per li
 Format names ignore case. The `--quiet` flag prints only image references and ignores `--format`.
 
 The default transformation is `docker/compose-bridge-kubernetes`.
-Docker Compose `v5.8.1-84-g051fa5e1c` sets `LICENSE_AGREEMENT=true` for every transformation.
+The Docker Compose reference checkout sets `LICENSE_AGREEMENT=true` for every transformation.
 Apple Container Compose forwards that value when you set it in the host environment.
 Set it for `bridge convert` if the image requires it and you have accepted its license.
 The smoke test uses a local transformation image and leaves the default image's license flow untested.
@@ -379,7 +379,7 @@ The last value for a name keeps its first position in the merged list.
 Values can contain more equals signs.
 Resource names can start with `x-`.
 Docker Compose v5.8.1 can mistake a network named `x-network` for an extension and report an undefined network named `#extensions`.
-The plugin keeps the declared name, as [Compose Go's TestXService](https://github.com/compose-spec/compose-go/blob/24017bbea108de82082eaf7957341bc2c2c776cc/loader/loader_test.go#L2334) requires.
+The plugin keeps the declared name, as [Compose Go's TestXService](https://github.com/compose-spec/compose-go/blob/main/loader/loader_test.go) requires.
 It also keeps literal `x-` keys in label, driver option, and IPAM option mappings.
 Some Docker Compose versions group these entries under `#extensions`.
 
@@ -401,7 +401,7 @@ The parent project's environment takes precedence.
 Relative paths in `include.env_file` start in the declaring project, even if the include sets `project_directory`.
 A leading `~` in this field names a literal directory.
 Nested includes keep their environment when a service inherits a definition or combines several files.
-The plugin can mount an [environment-backed config](https://github.com/compose-spec/compose-spec/blob/2109aa20513b6aa60c40c994b7b1496911734187/08-configs.md#L16) from an included project.
+The plugin can mount an [environment-backed config](https://github.com/compose-spec/compose-spec/blob/main/08-configs.md) from an included project.
 Docker Compose v5.8.1 can reject that declaration because the loader adds `content` before it checks the parent project for conflicting sources.
 For a file you use with both CLIs, declare the config in the root project and supply its value there.
 
@@ -412,7 +412,7 @@ An unrelated job with a missing file does not prevent you from starting a servic
 The deprecated root `--workdir` changes the project directory after the CLI selects its command defaults.
 Prefer `--project-directory` to select both directories together.
 
-Naming a disabled service activates its [profiles](https://github.com/compose-spec/compose-spec/blob/2109aa20513b6aa60c40c994b7b1496911734187/15-profiles.md).
+Naming a disabled service activates its [profiles](https://github.com/compose-spec/compose-spec/blob/main/15-profiles.md).
 For example, if `app` requires `db` and only `db` has the `data` profile, `up app` fails.
 Use `up app db` or `--profile data up app` to enable the dependency.
 The first command checks the selected services and their dependencies along with services already active.
@@ -429,7 +429,7 @@ The plugin applies the same selection rules to `config`, `create`, `up`, `scale`
 An unrelated service's missing environment file does not block `config SERVICE`.
 The plugin reads required files for the services it renders, including services that a literal target enables.
 Docker Compose v5.8.1 can check dependencies before enabling a named service or omit its file labels.
-The plugin enables named services first and preserves labels during [file resolution](https://github.com/docker/compose/commit/2284376796c396c893c3cac71d57b5182f9c39dc).
+The plugin enables named services first and preserves labels during [file resolution](https://github.com/docker/compose/blob/main/internal/projectloader/loader.go).
 It also rejects an undefined named volume on a service that the selection enables.
 Docker Compose v5.8.1 can render that service without checking the volume.
 Use `config --no-consistency` to inspect the unresolved model.
@@ -460,7 +460,7 @@ If the write fails after truncation, the file can contain partial output.
 The value `-` names a literal file. Omit `-o` to use stdout.
 Resource listings, hashes, variables, and interpolation environment output always go to stdout and leave the named file alone.
 Docker Compose v5.8.1 includes each job's generated `name` in YAML output, even though its input schema rejects the field.
-The plugin follows that [YAML convention](https://github.com/compose-spec/compose-go/blob/24017bbea108de82082eaf7957341bc2c2c776cc/types/jobs.go#L21).
+The plugin follows that [YAML convention](https://github.com/compose-spec/compose-go/blob/main/types/jobs.go).
 Use `config --format json` to omit generated job names, or remove those names before you reuse the YAML as input.
 Digest lock files omit the generated names.
 
@@ -975,7 +975,7 @@ The plugin leaves a skipped job's environment and label files unread.
 Setting `triggers.manual: false` blocks manual execution, even as a dependency of another manual job.
 With `run JOB`, pass `--service-ports` to publish the job's declared ports or `--publish` to supply explicit mappings.
 This applies to scheduled jobs too. A manual run starts a new one-off container, as in Docker Compose's fallback for engines without the Jobs extension.
-With the [Docker Jobs extension](https://github.com/docker/compose/blob/051fa5e1c71ba3e3e97d99b890c2620ef40b4f0c/pkg/compose/jobs.go#L742-L819), a manual trigger of a scheduled job uses the registered ports and refuses different mappings.
+With the [Docker Jobs extension](https://github.com/docker/compose/blob/main/pkg/compose/jobs.go), a manual trigger of a scheduled job uses the registered ports and refuses different mappings.
 
 `up`, `up --no-start` and `create` register schedules for jobs in active profiles, including when you select individual services.
 For example, this job runs at 03:00 UTC on weekdays.
