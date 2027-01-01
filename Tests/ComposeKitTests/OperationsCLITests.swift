@@ -877,13 +877,21 @@ struct OperationsCLITests {
     #expect(try FileManager.default.contentsOfDirectory(atPath: calls.path).isEmpty)
   }
 
-  @Test(arguments: [SIGINT, SIGTERM])
-  func nativeLogReadersReleaseTheirDescendantsOnConcurrentExit(_ signal: Int32) throws {
+  @Test(arguments: ["attach", "logs", "follow"], [SIGINT, SIGTERM])
+  func nativeLogReadersReleaseTheirDescendantsOnConcurrentExit(_ mode: String, _ signal: Int32)
+    throws
+  {
     let fixture = try OperationsFixture()
     defer { fixture.remove() }
     try fixture.record("demo-web-1", service: "web", started: true)
+    let arguments =
+      switch mode {
+      case "attach": ["attach", "--no-stdin", "--sig-proxy=false", "web"]
+      case "follow": ["logs", "--follow", "web"]
+      default: ["logs", "web"]
+      }
     try expectNativeWorkersReleased(
-      fixture, ["attach", "--no-stdin", "--sig-proxy=false", "web"], worker: "log-worker.pl",
+      fixture, arguments, worker: "log-worker.pl",
       status: 128 + signal, concurrentExit: true)
   }
 
