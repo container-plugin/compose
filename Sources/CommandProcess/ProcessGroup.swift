@@ -29,10 +29,15 @@ package final class ProcessGroup {
     var mask = sigset_t()
     sigemptyset(&mask)
     try require(posix_spawnattr_setsigmask(&attributes, &mask))
+    sigaddset(&mask, SIGINT)
+    sigaddset(&mask, SIGTERM)
+    try require(posix_spawnattr_setsigdefault(&attributes, &mask))
     try require(
       posix_spawnattr_setflags(
         &attributes,
-        Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK)))
+        Int16(
+          POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK
+            | POSIX_SPAWN_SETSIGDEF)))
     var actions: posix_spawn_file_actions_t?
     try require(posix_spawn_file_actions_init(&actions))
     defer { posix_spawn_file_actions_destroy(&actions) }

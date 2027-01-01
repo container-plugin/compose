@@ -48,20 +48,22 @@ extension Engine {
     do {
       let deadline = DispatchTime.now() + .seconds(5)
       let poll = DispatchSemaphore(value: 0)
+      func checkDeadline() throws {
+        guard .now() < deadline else {
+          throw ComposeError("timed out waiting for container and volume inventory")
+        }
+      }
       while true {
         do {
-          inventory = try cli.supervisionInventory {
-            guard .now() < deadline else {
-              throw ComposeError("timed out waiting for container inventory")
-            }
-          }
+          let containers = try cli.supervisionInventory(check: checkDeadline)
+          current = try cli.resources("volume", check: checkDeadline)
+          inventory = containers
           break
         } catch {
           guard .now() < deadline else { throw error }
           _ = poll.wait(timeout: min(deadline, .now() + .milliseconds(100)))
         }
       }
-      current = try cli.resources("volume")
     } catch {
       warn("cannot check anonymous volumes for removal: \(error.localizedDescription)")
       return

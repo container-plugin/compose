@@ -4,6 +4,52 @@ import Dispatch
 import Foundation
 import Synchronization
 
+// EVFILT_SIGNAL records even ignored signals before delivery, without a queued callback.
+private final class LogSignals {
+  static let cancellation: Set<Int32> = [SIGINT, SIGTERM]
+  private let queue: Int32
+  private var handlers: [(Int32, sig_t?)] = []
+
+  init(watching: Set<Int32> = cancellation, ignoring: Set<Int32> = []) throws {
+    queue = kqueue()
+    guard queue >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    handlers = watching.union(ignoring).map {
+      ($0, signal($0, Self.cancellation.contains($0) ? SIG_IGN : { _ in }))
+    }
+    for number in watching {
+      var event = kevent64_s()
+      event.ident = UInt64(number)
+      event.filter = Int16(EVFILT_SIGNAL)
+      event.flags = UInt16(EV_ADD | EV_CLEAR)
+      guard kevent64(queue, &event, 1, nil, 0, 0, nil) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+    }
+  }
+
+  deinit {
+    for (number, previous) in handlers { signal(number, previous) }
+    if queue >= 0 { close(queue) }
+  }
+
+  func receive(timeout: TimeInterval = 0, forward: (Int32) -> Void = { _ in }) throws {
+    var wait = timespec(tv_sec: 0, tv_nsec: Int(timeout * 1_000_000_000))
+    while true {
+      var event = kevent64_s()
+      let count = kevent64(queue, nil, 0, &event, 1, 0, &wait)
+      wait = timespec()
+      if count == 0 { return }
+      if count < 0 {
+        if errno == EINTR { continue }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+      let number = Int32(event.ident)
+      forward(number)
+      if Self.cancellation.contains(number) { throw ComposeError("", code: 128 + number) }
+    }
+  }
+}
+
 extension Engine {
   func attachOutput(to container: ContainerRecord) throws {
     guard !container.paused else { throw ComposeError("cannot attach to a paused container") }
@@ -29,9 +75,6 @@ extension Engine {
       )
     }
     var input = options.has("no-stdin") ? nil : observed?.input
-    let wake = DispatchSemaphore(value: 0)
-    let pending = Mutex<[Int32]>([])
-    let cancellation: Set<Int32> = [SIGINT, SIGTERM]
     let ignoredWithoutProxy: Set<Int32> = [SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM]
     let signals: [Int32: String] = [
       SIGHUP: "HUP", SIGINT: "INT", SIGQUIT: "QUIT", SIGALRM: "ALRM", SIGTERM: "TERM",
@@ -39,33 +82,11 @@ extension Engine {
       SIGVTALRM: "VTALRM", SIGWINCH: "WINCH", SIGUSR1: "USR1", SIGUSR2: "USR2",
     ]
     let proxy = !terminal && operationFlag("sig-proxy", default: true)
-    let watched = proxy ? Set(signals.keys) : cancellation
-    let sources = watched.map { number in
-      let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-      let ready = DispatchSemaphore(value: 0)
-      source.setRegistrationHandler { ready.signal() }
-      source.setEventHandler {
-        pending.withLock { $0.append(number) }
-        wake.signal()
-      }
-      source.activate()
-      ready.wait()
-      return (source, signal(number, { _ in }))
-    }
-    let ignored = proxy ? [] : ignoredWithoutProxy.map { ($0, signal($0, { _ in })) }
-    defer {
-      for (source, previous) in sources {
-        source.cancel()
-        signal(Int32(source.handle), previous)
-      }
-      for (number, previous) in ignored { signal(number, previous) }
-    }
-    func forwardSignals() throws {
-      let received = pending.withLock { numbers in
-        defer { numbers.removeAll() }
-        return numbers
-      }
-      for number in received {
+    let watched = proxy ? Set(signals.keys) : LogSignals.cancellation
+    let events = try LogSignals(watching: watched, ignoring: proxy ? [] : ignoredWithoutProxy)
+    func forwardSignals() throws { try receiveSignals(wait: 0) }
+    func receiveSignals(wait milliseconds: Int) throws {
+      try events.receive(timeout: Double(milliseconds) / 1000) { number in
         if proxy, let name = signals[number] {
           do {
             if let current = try currentContainer(container), current.running,
@@ -78,7 +99,6 @@ extension Engine {
             cli.progressWarning(message, resource: .container(container.id), text: message)
           }
         }
-        if cancellation.contains(number) { throw ComposeError("", code: 128 + number) }
       }
     }
     if let observed {
@@ -134,7 +154,7 @@ extension Engine {
         if let attached, attached.active {
           if try attached.pump(keys: &keys) { return }
         } else {
-          _ = wake.wait(timeout: .now() + .milliseconds(80))
+          try receiveSignals(wait: 80)
         }
       }
     }
@@ -154,9 +174,9 @@ extension Engine {
         else { break }
         nextActiveCheck = .now + .milliseconds(300)
       }
-      try forwardSignals()
-      _ = wake.wait(timeout: .now() + .milliseconds(40))
+      try receiveSignals(wait: 40)
     }
+    try forwardSignals()
     if let code = try observer?.exitCode(check: forwardSignals), code != 0 {
       throw ComposeError("", code: code)
     }
@@ -279,30 +299,8 @@ extension Engine {
       let column = name + String(repeating: " ", count: max(0, width - name.count)) + "  | "
       return color ? "\u{1B}[\(colors[offset % colors.count])m\(column)\u{1B}[0m" : column
     }
-    let interrupt = Mutex<Int32?>(nil)
-    let timer = DispatchSemaphore(value: 0)
-    let signals: [Int32] = invocation == .standalone && !cli.dryRun ? [SIGINT, SIGTERM] : []
-    let handlers = signals.map { number in
-      let handler = DispatchSource.makeSignalSource(signal: number, queue: .global())
-      let registered = DispatchSemaphore(value: 0)
-      handler.setRegistrationHandler { registered.signal() }
-      handler.setEventHandler {
-        interrupt.withLock { $0 = number }
-        timer.signal()
-      }
-      handler.activate()
-      registered.wait()
-      return (handler, signal(number, { _ in }))
-    }
-    defer {
-      for (handler, previous) in handlers {
-        handler.cancel()
-        signal(Int32(handler.handle), previous)
-      }
-    }
-    func checkInterruption() throws {
-      if let number = interrupt.withLock({ $0 }) { throw ComposeError("", code: 128 + number) }
-    }
+    let signals = invocation == .standalone && !cli.dryRun ? try LogSignals() : nil
+    func checkInterruption() throws { try signals?.receive() }
 
     var managed: [ManagedLog] = []
     var pending: [String: PendingLogStart] = [:]
@@ -402,7 +400,7 @@ extension Engine {
         sources, managed: managed, until: window.bounds.until?.date, attaching: attaching,
         engine: self, discovery: discovers ? discovery : nil,
         detached: detached, waitingForRestart: waitingForRestart, observeExits: observeExits,
-        startupComplete: startupComplete, enrolled: enrolled, timer: timer, check: checkInterruption
+        startupComplete: startupComplete, enrolled: enrolled, signals: signals
       )
     } else {
       for var log in managed {
@@ -421,6 +419,7 @@ extension Engine {
         }
       }
     }
+    try checkInterruption()
   }
 
   private func hasNativeLogOutput(_ id: String, check: () throws -> Void) throws -> Bool {
@@ -778,8 +777,9 @@ private func followOperationLogs(
   detached: () -> Bool,
   waitingForRestart: () -> Bool, observeExits: () throws -> Engine.LogMonitoring,
   startupComplete: (() -> Bool)?, enrolled: () -> Void,
-  timer: DispatchSemaphore, check: () throws -> Void
+  signals: LogSignals?
 ) throws {
+  func check() throws { try signals?.receive() }
   var sources = sources
   var enrolledStarts: [String: NativeStart]?
   if let directory = sources.first(where: \.useNativeInventory)?.startupLogDirectory {
@@ -927,6 +927,11 @@ private func followOperationLogs(
       }
       nextActiveCheck = .now + .milliseconds(250)
     }
-    _ = timer.wait(timeout: .now() + min(0.04, max(0, until?.timeIntervalSinceNow ?? 0.04)))
+    let interval = min(0.04, max(0, until?.timeIntervalSinceNow ?? 0.04))
+    if let signals {
+      try signals.receive(timeout: interval)
+    } else {
+      Thread.sleep(forTimeInterval: interval)
+    }
   }
 }

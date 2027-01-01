@@ -791,8 +791,10 @@ struct AppleCLI: Sendable {
     return try entries.map(ContainerRecord.init)
   }
 
-  func resources(_ kind: String) throws -> [ResourceRecord] {
-    guard case .array(let entries) = try json([kind, "list", "--format", "json"]) else {
+  func resources(_ kind: String, check: (() throws -> Void)? = nil) throws -> [ResourceRecord] {
+    let arguments = [kind, "list", "--format", "json"]
+    let result = try check.map { try supervisionJSON(arguments, check: $0) } ?? json(arguments)
+    guard case .array(let entries) = result else {
       throw ComposeError("expected a JSON array from container \(kind) list")
     }
     return try entries.map(ResourceRecord.init)

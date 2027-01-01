@@ -143,9 +143,16 @@ compose run --rm -T --name "$id" foreground
 test ! -e "$staging"
 container list --all --format json | jq -e --arg id "$id" 'all(.[]; .id != $id)' >/dev/null
 status=0
-compose run --rm -T --name "$id" quick sh -ec 'cat /settings; exit 23' >"$work/attached" || status=$?
+compose run --rm -T --name "$id" -v /scratch quick sh -ec '
+    mountpoint -q /scratch
+    cp /settings /scratch/proof
+    cat /scratch/proof
+    exit 23
+' >"$work/attached" || status=$?
 test "$status" -eq 23
 test "$(cat "$work/attached")" = oneoff-config-proof
+container volume list --format json | jq -e --arg project "$project" '
+    all(.[]; .configuration.labels["com.docker.compose.project"] != $project)' >/dev/null
 test ! -e "$staging"
 container list --all --format json | jq -e --arg id "$id" 'all(.[]; .id != $id)' >/dev/null
 

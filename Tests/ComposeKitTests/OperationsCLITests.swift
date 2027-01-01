@@ -877,6 +877,24 @@ struct OperationsCLITests {
     #expect(try FileManager.default.contentsOfDirectory(atPath: calls.path).isEmpty)
   }
 
+  @Test(arguments: ["attach", "logs", "follow"], [SIGINT, SIGTERM])
+  func nativeLogReadersReleaseTheirDescendantsOnConcurrentExit(_ mode: String, _ signal: Int32)
+    throws
+  {
+    let fixture = try OperationsFixture()
+    defer { fixture.remove() }
+    try fixture.record("demo-web-1", service: "web", started: true)
+    let arguments =
+      switch mode {
+      case "attach": ["attach", "--no-stdin", "--sig-proxy=false", "web"]
+      case "follow": ["logs", "--follow", "web"]
+      default: ["logs", "web"]
+      }
+    try expectNativeWorkersReleased(
+      fixture, arguments, worker: "log-worker.pl",
+      status: 128 + signal, concurrentExit: true)
+  }
+
   @Test(arguments: [Int32(0), 42, 130, 143], [false, true])
   func stopAndWaitReleasePreStopHookDescendants(_ status: Int32, direct: Bool) throws {
     let fixture = try OperationsFixture()
@@ -913,7 +931,8 @@ struct OperationsCLITests {
   }
 
   private func expectNativeWorkersReleased(
-    _ fixture: OperationsFixture, _ arguments: [String], worker: String, status: Int32
+    _ fixture: OperationsFixture, _ arguments: [String], worker: String, status: Int32,
+    concurrentExit: Bool = false
   ) throws {
     let gate = fixture.directory.appendingPathComponent("native-worker-release")
     try #require(mkfifo(gate.path, 0o600) == 0)
@@ -1013,7 +1032,20 @@ struct OperationsCLITests {
     }
     try #require(bindListener() == -1 && errno == EADDRINUSE)
     try #require(peer.isRunning)
-    if status == 130 || status == 143 {
+    if concurrentExit {
+      let leader = getpgid(pids[0])
+      try #require(leader > 1 && leader != child.processIdentifier)
+      let finished = DispatchSemaphore(value: 0)
+      let source = DispatchSource.makeProcessSource(identifier: leader, eventMask: .exit)
+      source.setEventHandler { finished.signal() }
+      source.activate()
+      defer { source.cancel() }
+      try #require(kill(child.processIdentifier, SIGSTOP) == 0)
+      defer { kill(child.processIdentifier, SIGCONT) }
+      try #require(kill(child.processIdentifier, status - 128) == 0)
+      try "0".write(to: release, atomically: true, encoding: .utf8)
+      try #require(finished.wait(timeout: .now() + .seconds(5)) == .success)
+    } else if status == 130 || status == 143 {
       try #require(kill(child.processIdentifier, status == 130 ? SIGINT : SIGTERM) == 0)
     } else {
       try "\(status)".write(to: release, atomically: true, encoding: .utf8)

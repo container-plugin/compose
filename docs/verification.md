@@ -41,6 +41,8 @@ The tests remove one replica during a stop, start, or delete request and check t
 They also check failed requests, same-name replacements, unavailable inventory, and explicit starts and recreations.
 Use `swift test --filter attachedAutoRemovalWithdrawsForeignAliases` to check a short-lived `run --rm --use-aliases` guest.
 The consumer must drop the alias even when the launcher misses the running state.
+Use `swift test --filter preservesRunStatusWhenAnonymousVolumeInventoryFails` for `run --rm` cleanup after guest exits 0 and 23.
+After a failed `volume list`, Compose must check both inventories again. A new attachment or a persistent read failure must leave the volume intact.
 Use `swift test --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
 Use `swift test --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
 The consumer must drop a stopped guest's name even if the attachment is still open or the scheduler missed the start or exit.
@@ -81,6 +83,8 @@ The timeout test checks that the guest keeps running.
 The native output tests cover `attach`, plain `logs`, `logs --follow`, and follow with a time limit.
 They verify that child and grandchild processes exit, the loopback port becomes available, and an unrelated helper survives.
 The tests exercise each command on success, nonzero exit, SIGINT, and SIGTERM.
+`nativeLogReadersReleaseTheirDescendantsOnConcurrentExit` pauses the client, queues SIGINT or SIGTERM, and lets the native log reader exit successfully before resuming the client.
+Plain `logs`, `logs --follow`, and `attach --no-stdin --sig-proxy=false` must return 130 or 143 rather than the reader's status.
 The native follow tests also cover a same-name replacement that has already exited, a replacement that never started, and handoff between running instances. The handoff checks that both reader process trees exit on normal stop or SIGINT.
 The same checks cover SIGINT and SIGTERM during the first inventory read for `wait --down-project` and `attach`.
 Both commands leave the project intact when interrupted at that point.
@@ -371,7 +375,7 @@ It leaves the selected builder in place.
 | [smoke.sh](../scripts/smoke.sh) | Dry run, conflicting writers, health ordering, guest HTTP, alias isolation, published port metadata, selective recreation, persistence, scaling, exit codes, and repeated cleanup |
 | [smoke-native.sh](../scripts/smoke-native.sh) | CPU quota and count, supplemental groups, hostname, label values, environment overrides, hooks, and paths with delimiters |
 | [smoke-files.sh](../scripts/smoke-files.sh) | Inline and included environment-backed configs, secret rotation, anonymous storage, hooks, watch sync, manual job files created after startup and optional prerequisites in inactive profiles |
-| [smoke-oneoff.sh](../scripts/smoke-oneoff.sh) | Detached input, pipe EOF, separate output streams, live health transitions, hooks, exit status after automatic removal, name reuse, and cleanup |
+| [smoke-oneoff.sh](../scripts/smoke-oneoff.sh) | Detached input, pipe EOF, separate output streams, live health transitions, hooks, anonymous volume cleanup after attached exit 23, and name reuse |
 | [smoke-launch-proxy.sh](../scripts/smoke-launch-proxy.sh) | Proxy defaults in created, attached, and detached guests, exact output bytes, exit status, and cleanup |
 | [smoke-shared-volumes.sh](../scripts/smoke-shared-volumes.sh) | Volume renewal and inheritance of staged files |
 | [smoke-reconcile.sh](../scripts/smoke-reconcile.sh) | Volume replacement approval, named bind data, and network changes with selected consumers |
@@ -390,7 +394,7 @@ It leaves the selected builder in place.
 | [smoke-health-diagnostics.sh](../scripts/smoke-health-diagnostics.sh) | Startup output during `up --wait`, failed probes, credential redaction, timeouts, recovery, and event replay |
 | [smoke-health-diagnostics.sh --one-off](../scripts/smoke-health-diagnostics.sh) | Detached one-off health, disabled probes, retained exit status, no automatic restart, and removal with `--rm` |
 | [smoke-exit.sh](../scripts/smoke-exit.sh) | Foreground exit policies, timestamps, attachment filters, and reuse of an existing worker |
-| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Exit codes from `wait`, `attach`, and all three foreground exit policies, observed exit recovery in a fresh invocation, completion dependencies through `start --wait`, cancellation without teardown, and unknown unobserved exits |
+| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Live exits from `wait`, `attach`, and foreground exit policies, observed exit recovery, `start --wait` completion dependencies, SIGINT and SIGTERM during attach without signal proxying, and unknown unobserved exits |
 | [smoke-attach.sh](../scripts/smoke-attach.sh) | Live output without replay, signal forwarding, cancellation, and a terminal with closed stdin |
 | [smoke-attach-resize.py](../scripts/smoke-attach-resize.py) | Terminal sizes on a selected replica and a detached run, an unaffected peer, and a guest redraw on reattachment at the same size |
 | [smoke-observation.sh](../scripts/smoke-observation.sh) | Pipe control bytes, split terminal detach keys, reattachment, restored terminal settings, exit status, and history |

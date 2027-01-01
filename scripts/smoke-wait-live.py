@@ -29,7 +29,7 @@ services:
             echo native-exit-marker
             exit "$$(cat /gate/release)"
           fi
-          read -r -t 1 tick <&3 || :
+          if read -r -t 1 tick <&3; then echo "$$tick"; fi
         done
         exit 125
   history:
@@ -160,6 +160,23 @@ def verify(compose, inventory, project, gate):
             "Cancelling compose wait changed the running guest")
     call("container", "exec", app, "test", "-p", "/tmp/tick")
     print(f"SIGINT cancelled compose wait with status {code}; the same guest is running", flush=True)
+
+    for number in (signal.SIGINT, signal.SIGTERM):
+        with launch([*compose, "attach", "--no-stdin", "--sig-proxy=false", "app"]) as job:
+            child, output, _ = job
+            marker = number.name
+
+            def attached():
+                require(child.poll() is None, "Attach ended before guest output")
+                call("container", "exec", app, "sh", "-c", f"echo {marker} >/tmp/tick", timeout=3)
+                return marker.encode() in os.pread(output.fileno(), 65536, 0)
+
+            require(until(attached, 10), f"No live output from {app}")
+            child.send_signal(number)
+            code, stdout, stderr = finish(job, 5)
+            require(code == 128 + number, f"{marker} returned {code}\n{stdout}{stderr}")
+            require(inventory()[app] == start, f"{marker} changed the attached guest")
+            print(f"{marker} cancelled attach with status {code}; the same guest is running", flush=True)
 
     with launch([*compose, "wait", "app"]) as job:
         check_gate(job[0])

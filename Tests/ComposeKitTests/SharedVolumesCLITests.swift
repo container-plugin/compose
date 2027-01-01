@@ -572,7 +572,12 @@ struct SharedVolumesCLITests {
     #expect(actions.last == actions.first?.replacingOccurrences(of: "create", with: "delete"))
   }
 
-  @Test(arguments: [0, 23], ["transient", "unavailable", "in-use", "replacement"])
+  @Test(
+    arguments: [0, 23],
+    [
+      "transient", "unavailable", "in-use", "replacement", "volume-transient", "volume-reattached",
+      "volume-unavailable",
+    ])
   func preservesRunStatusWhenAnonymousVolumeInventoryFails(_ code: Int, mode: String) throws {
     let fixture = try MountFixture(
       """
@@ -596,13 +601,13 @@ struct SharedVolumesCLITests {
     let actions = try fixture.actions()
     let creation = try #require(actions.first)
     let volume = try #require(creation.split(separator: " ").last.map(String.init))
-    if mode == "transient" {
+    if mode == "transient" || mode == "volume-transient" {
       #expect(try fixture.volumes().isEmpty, Comment(rawValue: result.error))
       #expect(actions == [creation, "volume delete \(volume)"])
     } else {
       #expect(try fixture.volumes() == [volume], Comment(rawValue: result.error))
       #expect(actions == [creation])
-      if mode == "unavailable" {
+      if mode == "unavailable" || mode == "volume-unavailable" {
         #expect(result.error.contains("cannot check anonymous volumes for removal"))
       }
     }
@@ -1674,6 +1679,22 @@ private struct MountFixture {
       done
       printf ']\n'
     }
+    check_inventory() {
+      [ -f volume-cleanup-ready ] || return 0
+      mode=$(cat volume-cleanup-failure)
+      case "$mode" in
+        volume-*) [ "$1" = volume ] || return 0 ;;
+        *) [ "$1" = container ] || return 0 ;;
+      esac
+      case "$mode" in
+        *unavailable) ;;
+        *) [ ! -f volume-cleanup-failed ] || return 0 ;;
+      esac
+      if [ "$mode" = volume-reattached ]; then mv volume-cleanup-consumer records/survivor.json; fi
+      touch volume-cleanup-failed
+      printf '%s inventory unavailable\n' "$1" >&2
+      exit 97
+    }
     case "$1" in
       list)
         if [ -f pending-removal ] && [ -f fail-removal-inventory ]; then
@@ -1681,14 +1702,7 @@ private struct MountFixture {
           printf 'fixture inventory temporarily unavailable\n' >&2
           exit 97
         fi
-        if [ -f volume-cleanup-failure ] && [ -f volume-cleanup-ready ]; then
-          mode=$(cat volume-cleanup-failure)
-          if [ "$mode" = unavailable ] || [ ! -f volume-cleanup-failed ]; then
-            touch volume-cleanup-failed
-            printf 'fixture inventory temporarily unavailable\n' >&2
-            exit 97
-          fi
-        fi
+        check_inventory container
         if [ -f pending-removal ] && [ -f staged-path ]; then
           [ -f "$(cat staged-path)" ] || exit 98
         fi
@@ -1722,7 +1736,7 @@ private struct MountFixture {
         ;;
       volume)
         case "$2" in
-          list) emit volumes ;;
+          list) check_inventory volume; emit volumes ;;
           inspect)
             for name do :; done
             printf '['; cat "volumes/$name.json"; printf ']\n'
