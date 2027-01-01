@@ -29,8 +29,6 @@ extension Engine {
       )
     }
     var input = options.has("no-stdin") ? nil : observed?.input
-    let wake = DispatchSemaphore(value: 0)
-    let pending = Mutex<[Int32]>([])
     let cancellation: Set<Int32> = [SIGINT, SIGTERM]
     let ignoredWithoutProxy: Set<Int32> = [SIGALRM, SIGUSR1, SIGUSR2, SIGVTALRM]
     let signals: [Int32: String] = [
@@ -40,32 +38,37 @@ extension Engine {
     ]
     let proxy = !terminal && operationFlag("sig-proxy", default: true)
     let watched = proxy ? Set(signals.keys) : cancellation
-    let sources = watched.map { number in
-      let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
-      let ready = DispatchSemaphore(value: 0)
-      source.setRegistrationHandler { ready.signal() }
-      source.setEventHandler {
-        pending.withLock { $0.append(number) }
-        wake.signal()
-      }
-      source.activate()
-      ready.wait()
-      return (source, signal(number, { _ in }))
+    // EVFILT_SIGNAL records even ignored signals before delivery, without a queued callback.
+    let queue = kqueue()
+    guard queue >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(queue) }
+    let ignored = proxy ? [] : ignoredWithoutProxy
+    let handlers = watched.union(ignored).map {
+      ($0, signal($0, cancellation.contains($0) ? SIG_IGN : { _ in }))
     }
-    let ignored = proxy ? [] : ignoredWithoutProxy.map { ($0, signal($0, { _ in })) }
-    defer {
-      for (source, previous) in sources {
-        source.cancel()
-        signal(Int32(source.handle), previous)
+    defer { for (number, previous) in handlers { signal(number, previous) } }
+    for number in watched {
+      var event = kevent64_s()
+      event.ident = UInt64(number)
+      event.filter = Int16(EVFILT_SIGNAL)
+      event.flags = UInt16(EV_ADD | EV_CLEAR)
+      guard kevent64(queue, &event, 1, nil, 0, 0, nil) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
       }
-      for (number, previous) in ignored { signal(number, previous) }
     }
-    func forwardSignals() throws {
-      let received = pending.withLock { numbers in
-        defer { numbers.removeAll() }
-        return numbers
-      }
-      for number in received {
+    func forwardSignals() throws { try receiveSignals(wait: 0) }
+    func receiveSignals(wait milliseconds: Int) throws {
+      var timeout = timespec(tv_sec: 0, tv_nsec: milliseconds * 1_000_000)
+      while true {
+        var event = kevent64_s()
+        let count = kevent64(queue, nil, 0, &event, 1, 0, &timeout)
+        timeout = timespec()
+        if count == 0 { return }
+        if count < 0 {
+          if errno == EINTR { continue }
+          throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        let number = Int32(event.ident)
         if proxy, let name = signals[number] {
           do {
             if let current = try currentContainer(container), current.running,
@@ -134,7 +137,7 @@ extension Engine {
         if let attached, attached.active {
           if try attached.pump(keys: &keys) { return }
         } else {
-          _ = wake.wait(timeout: .now() + .milliseconds(80))
+          try receiveSignals(wait: 80)
         }
       }
     }
@@ -154,9 +157,9 @@ extension Engine {
         else { break }
         nextActiveCheck = .now + .milliseconds(300)
       }
-      try forwardSignals()
-      _ = wake.wait(timeout: .now() + .milliseconds(40))
+      try receiveSignals(wait: 40)
     }
+    try forwardSignals()
     if let code = try observer?.exitCode(check: forwardSignals), code != 0 {
       throw ComposeError("", code: code)
     }

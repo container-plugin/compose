@@ -41,6 +41,8 @@ The tests remove one replica during a stop, start, or delete request and check t
 They also check failed requests, same-name replacements, unavailable inventory, and explicit starts and recreations.
 Use `swift test --filter attachedAutoRemovalWithdrawsForeignAliases` to check a short-lived `run --rm --use-aliases` guest.
 The consumer must drop the alias even when the launcher misses the running state.
+Use `swift test --filter preservesRunStatusWhenAnonymousVolumeInventoryFails` for `run --rm` cleanup after guest exits 0 and 23.
+After a failed `volume list`, Compose must check both inventories again. A new attachment or a persistent read failure must leave the volume intact.
 Use `swift test --filter 'scheduledJobWithdrawsForeignHostname|restartingScheduleWithdrawsForeignHostname|waitReturnsScheduledExitDuringTerminalHostRefresh'` to check scheduled jobs.
 Use `swift test --filter 'waitKeepsAnExitAcrossQueuedReplacementAndCleanup|waitTracksAPrerequisiteOwnedByAScheduledJob|resumedScheduleUsesPrerequisiteAlreadyExitedSuccessfully'` to check exit reporting after cleanup and supervisor recovery.
 The consumer must drop a stopped guest's name even if the attachment is still open or the scheduler missed the start or exit.
@@ -81,6 +83,8 @@ The timeout test checks that the guest keeps running.
 The native output tests cover `attach`, plain `logs`, `logs --follow`, and follow with a time limit.
 They verify that child and grandchild processes exit, the loopback port becomes available, and an unrelated helper survives.
 The tests exercise each command on success, nonzero exit, SIGINT, and SIGTERM.
+`nativeLogReadersReleaseTheirDescendantsOnConcurrentExit` pauses the attach client, queues SIGINT or SIGTERM, and lets the native log reader exit successfully before resuming the client.
+With `--sig-proxy=false`, the client must return 130 or 143 rather than the reader's status.
 The native follow tests also cover a same-name replacement that has already exited, a replacement that never started, and handoff between running instances. The handoff checks that both reader process trees exit on normal stop or SIGINT.
 The same checks cover SIGINT and SIGTERM during the first inventory read for `wait --down-project` and `attach`.
 Both commands leave the project intact when interrupted at that point.
