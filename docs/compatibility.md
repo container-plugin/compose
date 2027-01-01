@@ -735,6 +735,10 @@ Apple Container 1.8 omits historical exit codes from inventory.
 `wait` and `ps` reuse a saved exit code only when the container identity and start time still match.
 If no code is available, `wait` reports that the container stopped and `ps -a --format json` displays `null` for the exit code.
 
+After an Apple API server restart, a Linux guest that exited can look identical to one that never started.
+For these undated records, `ps -a` and `ls -a` report `stopped` unless Compose can confirm that the current server created the guest.
+Use `ps --status stopped` to select the ambiguous records. They do not match `created` or `exited`.
+
 `wait` requires at least one service name.
 It prefers active containers, including managed retries, and falls back to stopped containers when none are active.
 `wait` includes one-off containers and returns the last reported exit code.

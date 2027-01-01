@@ -53,6 +53,12 @@ struct NativeStart: Codable, Equatable, Sendable {
     let pid: pid_t
     let birth: Birth?
 
+    func predates(_ creation: Date) -> Bool {
+      guard let birth else { return false }
+      return Double(birth.seconds) + Double(birth.microseconds) / 1_000_000
+        < creation.timeIntervalSince1970
+    }
+
     static func read(_ pid: pid_t) -> Self {
       var info = proc_bsdinfo()
       let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -83,18 +89,23 @@ struct NativeStart: Codable, Equatable, Sendable {
     return false
   }
 
+  struct Inventory: Sendable {
+    var starts: [String: NativeStart] = [:]
+    var created: Set<String> = []
+  }
+
   static func read(
     _ records: [String: ContainerRecord], root: URL?, timeout: Double,
     status: RuntimeStatus? = nil, check: () throws -> Void
-  ) rethrows -> [String: Self]? {
+  ) rethrows -> Inventory? {
     try check()
     let finished = DispatchGroup()
-    let result = Mutex<[String: Self]?>(nil)
+    let result = Mutex<Inventory?>(nil)
     finished.enter()
     let query = Task.detached {
       defer { finished.leave() }
-      let starts = try? await fetch(records, root: root, status: status, timeout: timeout)
-      result.withLock { $0 = starts }
+      let inventory = try? await fetch(records, root: root, status: status, timeout: timeout)
+      result.withLock { $0 = inventory }
     }
     defer { query.cancel() }
     guard try finished.finish(within: timeout, check: check) else { return nil }
@@ -103,7 +114,7 @@ struct NativeStart: Codable, Equatable, Sendable {
 
   fileprivate static func fetch(
     _ records: [String: ContainerRecord], root: URL?, status: RuntimeStatus?, timeout: Double
-  ) async throws -> [String: Self]? {
+  ) async throws -> Inventory? {
     let api = XPCClient(service: NetworkClient.defaultServiceIdentifier)
     let health = try await api.request(XPCMessage(route: .ping), timeout: timeout)
     let pid = api.remotePid()
@@ -127,21 +138,27 @@ struct NativeStart: Codable, Equatable, Sendable {
     else { return nil }
     let snapshots = try JSONDecoder().decode([ContainerSnapshot].self, from: data)
     let formatter = ISO8601DateFormatter()
-    var starts: [String: Self] = [:]
+    var inventory = Inventory()
     for snapshot in snapshots {
       let config = snapshot.configuration
       guard status == nil || snapshot.status == status,
-        let record = records[snapshot.id], let started = snapshot.startedDate,
+        let record = records[snapshot.id],
         config.labels == record.labels, config.image.digest == record.imageDigest,
         config.runtimeHandler == record.raw["configuration"]["runtimeHandler"].string,
         formatter.string(from: config.creationDate)
           == record.raw["configuration"]["creationDate"].string,
-        formatter.string(from: started) == record.raw["status"]["startedDate"].string
+        snapshot.startedDate.map(formatter.string(from:))
+          == record.raw["status"]["startedDate"].string
       else { continue }
-      starts[snapshot.id] = Self(
-        root: appRoot, server: server, created: config.creationDate, started: started)
+      if let started = snapshot.startedDate {
+        inventory.starts[snapshot.id] = Self(
+          root: appRoot, server: server, created: config.creationDate, started: started)
+      } else if snapshot.status == .stopped, server.predates(config.creationDate) {
+        // Apple clears startedDate when it reloads the store.
+        inventory.created.insert(snapshot.id)
+      }
     }
-    return starts
+    return inventory
   }
 }
 
@@ -179,7 +196,7 @@ final class NativeExit: Sendable {
     }
     guard !candidates.isEmpty,
       let starts = try NativeStart.read(
-        candidates, root: nil, timeout: 1, status: .running, check: check)
+        candidates, root: nil, timeout: 1, status: .running, check: check)?.starts
     else { return [:] }
     func enroll(_ cache: inout [String: NativeExit]) -> [String: NativeExit] {
       var observers: [String: NativeExit] = [:]
@@ -220,7 +237,7 @@ final class NativeExit: Sendable {
       let current = try NativeStart.read(
         [record.id: record], root: start.root, timeout: 1, check: check)
     else { return true }
-    return current[id] == start
+    return current.starts[id] == start
   }
 
   func exitCode(check: () throws -> Void) rethrows -> Int32? {
@@ -241,7 +258,7 @@ final class NativeExit: Sendable {
       let current = try NativeStart.read(
         [id: record], root: start.root, timeout: 1, status: .stopped, check: check)
     else { return false }
-    return current[id] == start
+    return current.starts[id] == start
   }
 
   func saveExit(
@@ -267,7 +284,7 @@ final class NativeExit: Sendable {
     guard
       let current = try await NativeStart.fetch(
         [id: record], root: start.root, status: .running, timeout: 1),
-      current[id] == start
+      current.starts[id] == start
     else { return nil }
     let wait = XPCMessage(route: RuntimeRoutes.wait.rawValue)
     wait.set(key: RuntimeKeys.id.rawValue, value: id)
