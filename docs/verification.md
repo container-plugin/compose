@@ -375,7 +375,7 @@ It leaves the selected builder in place.
 | [smoke.sh](../scripts/smoke.sh) | Dry run, conflicting writers, health ordering, guest HTTP, alias isolation, published port metadata, selective recreation, persistence, scaling, exit codes, and repeated cleanup |
 | [smoke-native.sh](../scripts/smoke-native.sh) | CPU quota and count, supplemental groups, hostname, label values, environment overrides, hooks, and paths with delimiters |
 | [smoke-files.sh](../scripts/smoke-files.sh) | Inline and included environment-backed configs, secret rotation, anonymous storage, hooks, watch sync, manual job files created after startup and optional prerequisites in inactive profiles |
-| [smoke-oneoff.sh](../scripts/smoke-oneoff.sh) | Detached input, pipe EOF, separate output streams, live health transitions, hooks, exit status after automatic removal, name reuse, and cleanup |
+| [smoke-oneoff.sh](../scripts/smoke-oneoff.sh) | Detached input, pipe EOF, separate output streams, live health transitions, hooks, anonymous volume cleanup after attached exit 23, and name reuse |
 | [smoke-launch-proxy.sh](../scripts/smoke-launch-proxy.sh) | Proxy defaults in created, attached, and detached guests, exact output bytes, exit status, and cleanup |
 | [smoke-shared-volumes.sh](../scripts/smoke-shared-volumes.sh) | Volume renewal and inheritance of staged files |
 | [smoke-reconcile.sh](../scripts/smoke-reconcile.sh) | Volume replacement approval, named bind data, and network changes with selected consumers |
@@ -394,7 +394,7 @@ It leaves the selected builder in place.
 | [smoke-health-diagnostics.sh](../scripts/smoke-health-diagnostics.sh) | Startup output during `up --wait`, failed probes, credential redaction, timeouts, recovery, and event replay |
 | [smoke-health-diagnostics.sh --one-off](../scripts/smoke-health-diagnostics.sh) | Detached one-off health, disabled probes, retained exit status, no automatic restart, and removal with `--rm` |
 | [smoke-exit.sh](../scripts/smoke-exit.sh) | Foreground exit policies, timestamps, attachment filters, and reuse of an existing worker |
-| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Exit codes from `wait`, `attach`, and all three foreground exit policies, observed exit recovery in a fresh invocation, completion dependencies through `start --wait`, cancellation without teardown, and unknown unobserved exits |
+| [smoke-wait-live.py](../scripts/smoke-wait-live.py) | Live exits from `wait`, `attach`, and foreground exit policies, observed exit recovery, `start --wait` completion dependencies, SIGINT and SIGTERM during attach without signal proxying, and unknown unobserved exits |
 | [smoke-attach.sh](../scripts/smoke-attach.sh) | Live output without replay, signal forwarding, cancellation, and a terminal with closed stdin |
 | [smoke-attach-resize.py](../scripts/smoke-attach-resize.py) | Terminal sizes on a selected replica and a detached run, an unaffected peer, and a guest redraw on reattachment at the same size |
 | [smoke-observation.sh](../scripts/smoke-observation.sh) | Pipe control bytes, split terminal detach keys, reattachment, restored terminal settings, exit status, and history |
