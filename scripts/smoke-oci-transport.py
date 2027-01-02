@@ -187,7 +187,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(400)
         result = self.server.store_manifest(repository, reference, media_type, content)
         self.server.manifest_writes.append((repository, reference))
-        return self.respond(201, Docker_Content_Digest=result["digest"])
+        return self.respond(201, Docker_Content_Digest=result["digest"],
+                            Location=f"/v2/{repository}/manifests/{reference}")
 
     def upload(self, repository, reference, query):
         if self.command == "POST":
@@ -207,7 +208,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.respond(400)
         del self.server.uploads[key]
         self.server.blobs[repository, reference] = data
-        return self.respond(201, Docker_Content_Digest=reference)
+        return self.respond(201, Docker_Content_Digest=reference,
+                            Location=f"/v2/{repository}/blobs/{reference}")
 
     do_GET = do_HEAD = do_POST = do_PUT = do_PATCH = handle_registry
 
@@ -731,6 +733,98 @@ def exercise_https(workspace, swift):
     exercise_referrers_fallback(workspace, swift, env)
 
 
+def exercise_oci_plugin_preflight(workspace, swift, plugin, legacy_plugin):
+    compose_file = workspace / "preflight.yaml"
+    bin_dir = workspace / "bin"
+    bin_dir.mkdir()
+    native_log = workspace / "native.log"
+    container = bin_dir / "container"
+    container.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' \"$*\" >> '{native_log}'\n"
+        "case \"$1 $2\" in\n"
+        "  'system status') printf '{\"paths\":{\"appRoot\":\"%s\"}}\\n' \"$PWD\" ;;\n"
+        "  'image list') exec cat images.json ;;\n"
+        "  *) exit 97 ;;\n"
+        "esac\n")
+    container.chmod(0o700)
+    env = {"PATH": f"{bin_dir}:/usr/bin:/bin", "HOME": str(workspace), "COMPOSE_DISABLE_ENV_FILE": "1"}
+    with serving(Registry()) as registry:
+        source = f"{registry.host}/native:release"
+        compose_file.write_text(f"services: {{app: {{image: '{source}', build: .}}}}\n")
+        config = b"{}"
+        config_descriptor = registry.descriptor("application/vnd.oci.image.config.v1+json", config)
+        manifest = json_bytes({"schemaVersion": 2, "mediaType": MANIFEST,
+                               "config": config_descriptor, "layers": []})
+        store = workspace / "content/blobs/sha256"
+        store.mkdir(parents=True)
+        for data in (config, manifest):
+            (store / digest(data).split(":")[1]).write_bytes(data)
+        (workspace / "images.json").write_bytes(json_bytes([{
+            "configuration": {"name": source, "descriptor": registry.descriptor(MANIFEST, manifest)},
+            "variants": [],
+        }]))
+        args = swift + ["-f", str(compose_file), "publish", "--yes", "--insecure-registry"]
+        destination = f"{registry.host}/project:latest"
+        version = subprocess.run([str(legacy_plugin), "--version"], env=env,
+                                 capture_output=True, text=True, timeout=5, check=True)
+        assert json.loads(version.stdout)["contractVersion"] == 2
+        legacy = subprocess.run(args + ["--oci-plugin", str(legacy_plugin), destination],
+                                cwd=workspace, env=env, capture_output=True, text=True, timeout=45)
+        assert legacy.returncode != 0
+        assert not registry.manifest_writes and not registry.blobs and not registry.uploads
+        assert not native_log.exists()
+        supported = subprocess.run(args + ["--oci-plugin", str(plugin), destination],
+                                   cwd=workspace, env=env, capture_output=True, text=True, timeout=45)
+        assert supported.returncode == 0, (supported.stdout, supported.stderr)
+        assert ("native", "release") in registry.manifests
+        assert ("project", "latest") in registry.manifests
+
+
+def exercise_oci_plugin(workspace, swift, plugin):
+    compose_file = workspace / "compose.yaml"
+    compose_file.write_text("services: {app: {image: example.invalid/app}}\n")
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(workspace), "COMPOSE_DISABLE_ENV_FILE": "1"}
+    with serving(Registry()) as registry:
+        args = swift + ["-f", str(compose_file), "publish", "--yes", "--insecure-registry",
+                        "--oci-plugin", str(plugin)]
+        destination = f"{registry.host}/project:latest"
+        registry.manifest_rejections["project", "latest", PROJECT] = (415, {})
+        result = subprocess.run(args + [destination], cwd=workspace, env=env,
+                                capture_output=True, text=True, timeout=45)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        descriptor, content = registry.manifests["project", "latest"]
+        document = json.loads(content)
+        assert document.get("artifactType") is None
+        assert document["config"]["mediaType"] == LEGACY_CONFIG
+        assert descriptor["digest"] == digest(content)
+        for item in [document["config"], *document["layers"]]:
+            blob = registry.blobs["project", item["digest"]]
+            assert len(blob) == item["size"] and digest(blob) == item["digest"]
+        registry.manifest_rejections["project", "blocked", PROJECT] = (403, {})
+        blocked = subprocess.run(args + [f"{registry.host}/project:blocked"], cwd=workspace,
+                                 env=env, capture_output=True, text=True, timeout=45)
+        assert blocked.returncode != 0 and ("project", "blocked") not in registry.manifests
+        before = list(registry.manifest_writes)
+        unsupported = subprocess.run(args + ["--app", f"{registry.host}/project:app"], cwd=workspace,
+                                     env=env, capture_output=True, text=True, timeout=45)
+        assert unsupported.returncode != 0 and registry.manifest_writes == before
+    tls, authority, _ = registry_tls(workspace)
+    with serving(Registry(tls=tls, require_auth=True)) as registry:
+        env.update({"CONTAINER_REGISTRY_HOST": registry.host,
+                    "CONTAINER_REGISTRY_USER": FIXTURE_USER, "CONTAINER_REGISTRY_TOKEN": FIXTURE_TOKEN,
+                    "SSL_CERT_FILE": str(authority)})
+        result = subprocess.run(
+            swift + ["-f", str(compose_file), "publish", "--yes", "--oci-plugin", str(plugin),
+                     f"{registry.host}/project:secure"], cwd=workspace, env=env,
+            capture_output=True, text=True, timeout=45)
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert ("project", "secure") in registry.manifests
+        assert registry.auth_requests[0][2] is False
+        assert any(request[2] for request in registry.auth_requests)
+        assert FIXTURE_TOKEN not in result.stdout + result.stderr
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("swift_compose", type=Path, help="path to a built Swift compose executable")
@@ -739,8 +833,21 @@ def main():
         "--https-only", action="store_true",
         help="test HTTPS with a Swift build that supports registry credentials and trust from the environment",
     )
+    parser.add_argument("--oci-plugin", type=Path, help="test an explicitly selected OCI contract v2 executable")
+    parser.add_argument("--legacy-oci-plugin", type=Path,
+                        help="test rejection of an older contract v2 executable before image writes")
     args = parser.parse_args()
+    if args.legacy_oci_plugin and not args.oci_plugin:
+        parser.error("--legacy-oci-plugin requires --oci-plugin")
     swift = [str(args.swift_compose.resolve())]
+    if args.oci_plugin:
+        with TemporaryDirectory(prefix="compose-oci-plugin-") as temp:
+            workspace = Path(temp)
+            exercise_oci_plugin(workspace, swift, args.oci_plugin.resolve())
+            if args.legacy_oci_plugin:
+                exercise_oci_plugin_preflight(workspace, swift, args.oci_plugin.resolve(),
+                                              args.legacy_oci_plugin.resolve())
+        return
     if args.https_only:
         with TemporaryDirectory(prefix="compose-oci-https-") as temp:
             exercise_https(Path(temp), swift)

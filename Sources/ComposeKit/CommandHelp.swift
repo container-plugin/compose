@@ -111,6 +111,8 @@ extension CommandSpec {
     "no-trunc": "Show full identifiers and commands",
     "no-tty": "Disable terminal allocation",
     "no-up": "Watch an already running project",
+    "oci-plugin": "Use an explicit OCI contract v2 executable for project artifacts",
+    "oci-token-origin": "Trust a separate HTTPS OCI plugin token-service origin",
     "oci-version": "Require OCI 1.0 or 1.1 instead of automatic negotiation",
     "orphans": "Include containers removed from the model (default true)",
     "bridge convert.output": "Write generated files to this directory (default out)",

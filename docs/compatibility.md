@@ -132,6 +132,24 @@ For example, HTTP 422 and 429 on that request both trigger a retry.
 An error reported for a separate token endpoint fails publication.
 Choose `--oci-version 1.0` or `--oci-version 1.1` to require a specific format.
 
+To opt into the independent OCI plugin for project artifact publication, select its installed executable explicitly:
+
+```sh
+container compose publish --oci-plugin /opt/homebrew/libexec/container-plugins/oci/bin/oci registry.example.org/team/project:latest
+```
+
+Select an executable you trust with project contents and the registry's credentials.
+Compose checks contract version 2 and the `artifact-publish-v1` capability before transferring service images and passes scoped registry authorization through standard input.
+Version and capability responses establish compatibility, not trust.
+Older version 2 executables without this capability are rejected before publication.
+The plugin receives the existing CA file selection and may use an explicitly trusted HTTPS token origin from `--oci-token-origin`.
+HTTP plugin publication supports only anonymous numeric loopback.
+An incompatible executable or failed transfer stops publication instead of switching to the native transport.
+Only an explicit compatible final-tag rejection can trigger the OCI 1.0 retry.
+Service image transfers and source resolution still use the native transport.
+The plugin option cannot be combined with `--app`.
+Without `--oci-plugin`, publication uses the native transport and does not look for the plugin.
+
 - By default, `env_file` entries on services, jobs and `pre_start` steps use opaque filenames. Their contents stay on the Mac. A required file that you omit still needs a replacement when someone loads the project.
 - `--with-env` adds the referenced environment files, including include-level files, as readable layers.
 - Publication includes `label_file` contents even without `--with-env`.

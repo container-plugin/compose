@@ -7,6 +7,77 @@ import Testing
 @testable import ComposeKit
 
 struct PublishTests {
+  @Test func explicitOCIPluginContractRejectsUnexpectedResults() throws {
+    let stack = try Publication()
+    defer { stack.remove() }
+    let executable = stack.directory.appendingPathComponent("oci")
+    let bytes = Data("fixture blob".utf8)
+    let expected = "sha256:" + digest("fixture blob")
+    let media = "application/vnd.oci.image.manifest.v1+json"
+    let cases: [(String, Int, String, String)] = [
+      ("valid", 0, "{\"contractVersion\":2,\"digest\":\"\(expected)\"}", ""),
+      ("wrongDigest", 0, "{\"contractVersion\":2,\"digest\":\"wrong\"}", ""),
+      ("tagRejected", 1, "", "{\"contractVersion\":2,\"code\":\"tagRejected\",\"httpStatus\":415}"),
+      (
+        "authRejected", 1, "", "{\"contractVersion\":2,\"code\":\"tagRejected\",\"httpStatus\":401}"
+      ),
+      ("ambiguous", 1, "", "{\"contractVersion\":2,\"code\":\"operationFailed\"}"),
+      ("malformed", 1, "", "fixture-diagnostic"),
+    ]
+    for (name, status, stdout, stderr) in cases {
+      try stack.write(
+        """
+        #!/bin/sh
+        if [ "$1" = "--version" ]; then
+          printf '%s\\n' '{"contractVersion":2,"name":"oci","packageVersion":"dev"}'
+          exit 0
+        fi
+        if [ "$1" = "--capabilities" ]; then
+          printf '%s\\n' '{"contractVersion":2,"capabilities":["artifact-publish-v1"]}'
+          exit 0
+        fi
+        printf '%s' '\(stdout)'
+        printf '%s' '\(stderr)' >&2
+        exit \(status)
+        """, file: "oci")
+      try FileManager.default.setAttributes(
+        [.posixPermissions: 0o700], ofItemAtPath: executable.path)
+      let plugin = try OCIPluginTransport(
+        path: executable.path, origin: "https://registry.invalid", repository: "example/project",
+        tokenOrigin: nil, caFile: nil, authorization: nil)
+      do {
+        try plugin.push(
+          bytes, digest: expected, size: Int64(bytes.count), mediaType: media, tag: "test")
+        #expect(name == "valid")
+      } catch let error as OCIPluginTransport.TagRejected {
+        #expect(name == "tagRejected" && error.status == 415)
+      } catch {
+        #expect(name != "valid" && name != "tagRejected")
+      }
+    }
+  }
+
+  @Test func explicitOCIPluginRejectsOlderContractBeforeTransfer() throws {
+    let stack = try Publication()
+    defer { stack.remove() }
+    let executable = stack.directory.appendingPathComponent("oci")
+    try stack.write(
+      #"""
+      #!/bin/sh
+      if [ "$1" = "--version" ]; then
+        printf '%s\n' '{"contractVersion":2,"name":"oci","packageVersion":"dev"}'
+        exit 0
+      fi
+      exit 1
+      """#, file: "oci")
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    #expect(throws: ComposeError.self) {
+      try OCIPluginTransport(
+        path: executable.path, origin: "https://registry.invalid", repository: "example/project",
+        tokenOrigin: nil, caFile: nil, authorization: nil)
+    }
+  }
+
   @Test func publishWarnsForRejectedImagePushButRequiresRequestedDigests() throws {
     let stack = try Publication()
     defer { stack.remove() }

@@ -133,7 +133,8 @@ struct CommandSpec: Sendable {
     ),
     .init(
       "publish", "Publish a Compose project as an OCI artifact", "[OPTIONS] REPOSITORY[:TAG]",
-      "resolve-image-digests oci-version=version with-env yes|y app insecure-registry"),
+      "resolve-image-digests oci-version=version oci-plugin=path oci-token-origin=url with-env yes|y app insecure-registry"
+    ),
     .init(
       "pull", "Pull service images", "[OPTIONS] [SERVICE...]",
       "ignore-buildable ignore-pull-failures include-deps policy=policy quiet|q"),

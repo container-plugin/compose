@@ -107,6 +107,23 @@ struct OCIRegistry: Sendable {
       tlsConfiguration: insecure ? nil : TLSUtils.makeEnvironmentAwareTLSConfiguration())
   }
 
+  func pluginTransport(path: String, tokenOrigin: String?, cli: AppleCLI) async throws
+    -> OCIPluginTransport
+  {
+    let host = Reference.resolveDomain(domain: reference.domain)
+    let environment = ProcessInfo.processInfo.environment
+    let caFile =
+      environment["SSL_CERT_FILE"] ?? environment["CURL_CA_BUNDLE"]
+      ?? environment["REQUESTS_CA_BUNDLE"]
+    let authorization = try await authentication?.token()
+    return try cli.withInterruptibleCommands { supervised in
+      try OCIPluginTransport(
+        path: path, origin: "\(insecure ? "http" : "https")://\(host)",
+        repository: reference.repository, tokenOrigin: tokenOrigin, caFile: insecure ? nil : caFile,
+        authorization: authorization, check: supervised.checkInterruption)
+    }
+  }
+
   func resolve() async throws -> Descriptor {
     try await resolve(reference.identifier)
   }
