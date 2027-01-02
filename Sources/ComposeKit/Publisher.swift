@@ -12,6 +12,14 @@ struct Publisher {
     guard ["", "1.0", "1.1"].contains(version) else {
       throw ComposeError("--oci-version expects 1.0 or 1.1")
     }
+    let pluginPath = options.value("oci-plugin")
+    let tokenOrigin = options.value("oci-token-origin")
+    if tokenOrigin != nil && pluginPath == nil {
+      throw ComposeError("--oci-token-origin requires --oci-plugin")
+    }
+    if pluginPath != nil && options.has("app") {
+      throw ComposeError("--oci-plugin currently supports project artifacts without --app")
+    }
     let ref = try OCIReference(argument)
     guard !ref.pinned else { throw ComposeError("publish requires a tag, not a digest") }
     var loading = options
@@ -30,7 +38,27 @@ struct Publisher {
     }
     let insecure = options.has("insecure-publish")
     let registry = try OCIRegistry(ref, insecure: insecure)
-    let engine = Engine(project: project, options: options, cli: AppleCLI(options: options))
+    let cli = AppleCLI(options: options)
+    let plugin: OCIPluginTransport?
+    if let pluginPath {
+      plugin = try await registry.pluginTransport(
+        path: pluginPath, tokenOrigin: tokenOrigin, cli: cli)
+    } else {
+      plugin = nil
+    }
+    func push(_ blob: OCIBlob, tag: String? = nil) async throws {
+      if let plugin {
+        try cli.withInterruptibleCommands { supervised in
+          try plugin.push(
+            blob.bytes, digest: blob.descriptor.digest, size: blob.descriptor.size,
+            mediaType: tag == nil ? nil : blob.descriptor.mediaType, tag: tag,
+            check: supervised.checkInterruption)
+        }
+      } else {
+        try await registry.push(blob, tag: tag ?? "")
+      }
+    }
+    let engine = Engine(project: project, options: options, cli: cli)
     let imagesToPush = try engine.pushTargets(project.order([]), policy: .publish)
     try await engine.pushImages(
       imagesToPush, policy: .publish, insecureDomain: insecure ? ref.domain : nil)
@@ -42,11 +70,11 @@ struct Publisher {
       try ComposeMedia.validateSizes(layers.map(\.descriptor))
       images = result.images
     }
-    for blob in layers { try await registry.push(blob) }
+    for blob in layers { try await push(blob) }
     let configuration = Data("{}".utf8)
     let config = OCIBlob(
       configuration, type: version == "1.0" ? ComposeMedia.legacyConfig : MediaTypes.emptyJSON)
-    try await registry.push(config)
+    try await push(config)
     func manifest(legacy: Bool) throws -> OCIBlob {
       let type = legacy ? nil : ComposeMedia.project
       let descriptor =
@@ -63,14 +91,22 @@ struct Publisher {
     var manifestURL = URLComponents(string: "\(insecure ? "http" : "https")://\(host)")
     manifestURL?.path = "/v2/\(ref.repository)/manifests/\(ref.identifier)"
     do {
-      try await registry.push(content, tag: ref.identifier)
-    } catch RegistryClient.Error.invalidStatus(let url, let status, _)
-      where version.isEmpty && url == manifestURL?.url?.absoluteString
-      && (400..<500).contains(status.code) && ![401, 403, 407].contains(status.code)
-    {
+      try await push(content, tag: ref.identifier)
+    } catch {
+      guard version.isEmpty else { throw error }
+      switch error {
+      case is OCIPluginTransport.TagRejected:
+        break
+      case RegistryClient.Error.invalidStatus(let url, let status, _)
+      where plugin == nil && url == manifestURL?.url?.absoluteString
+        && (400..<500).contains(status.code) && ![401, 403, 407].contains(status.code):
+        break
+      default:
+        throw error
+      }
       warn("The registry rejected OCI 1.1. Retrying with OCI 1.0")
       content = try manifest(legacy: true)
-      try await registry.push(content, tag: ref.identifier)
+      try await push(content, tag: ref.identifier)
     }
     if application {
       var transfer = OCIImageTransfer(to: registry)
